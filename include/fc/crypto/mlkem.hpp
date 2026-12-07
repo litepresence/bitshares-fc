@@ -49,10 +49,9 @@ class mlkem_encapsulation_key
       static mlkem_encapsulation_key from_base58( const std::string& s );
 
    private:
+      friend struct reflector<mlkem_encapsulation_key>;
       std::vector<char> _data;
 };
-
-FC_REFLECT( fc::mlkem_encapsulation_key, (_data) )
 
 /**
  * ML-KEM-1024 decapsulation key (secret key).
@@ -71,11 +70,10 @@ class mlkem_decapsulation_key
       mlkem_encapsulation_key public_key() const;
 
    private:
-      struct impl;
-      fc::fwd<impl, 64> my;
+      friend struct reflector<mlkem_decapsulation_key>;
+      std::vector<char> _data;   // 3168-byte decapsulation key
+      std::vector<char> _ek;     // 1568-byte encapsulation key (public key)
 };
-
-FC_REFLECT( fc::mlkem_decapsulation_key, (_data) )
 
 // Key generation.
 std::pair< mlkem_encapsulation_key, mlkem_decapsulation_key > mlkem1024_keypair();
@@ -92,5 +90,5 @@ std::array<unsigned char, 32> mlkem1024_decaps( const mlkem_decapsulation_key& d
 } // namespace fc
 
 #include <fc/reflect/reflect.hpp>
-FC_REFLECT_TYPENAME( fc::mlkem_encapsulation_key )
-FC_REFLECT_TYPENAME( fc::mlkem_decapsulation_key )
+FC_REFLECT( fc::mlkem_encapsulation_key, (_data) )
+FC_REFLECT( fc::mlkem_decapsulation_key, (_data)(_ek) )

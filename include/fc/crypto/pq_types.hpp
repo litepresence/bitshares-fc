@@ -40,12 +40,11 @@ class hybrid_signature
       std::vector<char> mldsa87_signature() const;     // remaining 4627 bytes
 
    private:
+      friend struct reflector<hybrid_signature>;
       std::vector<char> _data;
 };
-
-FC_REFLECT( fc::hybrid_signature, (_data) )
 
 } // namespace fc
 
 #include <fc/reflect/reflect.hpp>
-FC_REFLECT_TYPENAME( fc::hybrid_signature )
+FC_REFLECT( fc::hybrid_signature, (_data) )

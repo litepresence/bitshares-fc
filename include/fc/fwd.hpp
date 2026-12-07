@@ -3,6 +3,12 @@
 namespace fc {
 
 /**
+ *  @brief Forward declaration of reflector template (defined in fc/reflect/reflect.hpp).
+ *         Needed for friend declarations in classes that use FC_REFLECT with private members.
+ */
+template<typename T> struct reflector;
+
+/**
  *  @brief Used to forward declare value types.
  *
  */

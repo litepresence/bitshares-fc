@@ -43,10 +43,9 @@ class mldsa87_public_key
       static mldsa87_public_key from_base58( const std::string& s );
 
    private:
+      friend struct reflector<mldsa87_public_key>;
       std::vector<char> _data;
 };
-
-FC_REFLECT( fc::mldsa87_public_key, (_data) )
 
 /**
  * ML-DSA-87 private key (signing key).
@@ -62,8 +61,8 @@ class mldsa87_private_key
       static mldsa87_private_key generate();                                                  // hedged keygen from OS entropy
       static mldsa87_private_key from_seed( const std::array<unsigned char, 32>& seed );      // deterministic (FIPS 204)
 
-      const std::vector<char>& data() const;            // 4608 bytes
-      size_t                   data_size() const { return ML_DSA_87_SECRET_KEY_SIZE; }
+      const std::vector<char>& data() const;            // OpenSSL-native secret key (4896 bytes with OpenSSL backend)
+      size_t                   data_size() const { return ML_DSA_87_SECRET_KEY_SIZE; }  // FIPS 204 spec size: 4608 bytes
 
       mldsa87_public_key public_key() const;
 
@@ -73,11 +72,10 @@ class mldsa87_private_key
                    const std::vector<char>& signature ) const; // static-style verify
 
    private:
-      struct impl;
-      fc::fwd<impl, 64> my;
+      friend struct reflector<mldsa87_private_key>;
+      std::vector<char> _data;           // 4608-byte secret key
+      std::vector<char> _pk_data;        // 2592-byte public key data
 };
-
-FC_REFLECT( fc::mldsa87_private_key, (_data) )  // NOTE: _data is in impl; reflect raw bytes only
 
 // Hedged signing per FIPS 204: randomness = hash(secret || message || nonce_entropy).
 std::vector<char> mldsa87_sign_hedged( const mldsa87_private_key& sk,
@@ -91,5 +89,5 @@ bool mldsa87_verify( const mldsa87_public_key& pk,
 } // namespace fc
 
 #include <fc/reflect/reflect.hpp>
-FC_REFLECT_TYPENAME( fc::mldsa87_public_key )
-FC_REFLECT_TYPENAME( fc::mldsa87_private_key )
+FC_REFLECT( fc::mldsa87_public_key, (_data) )
+FC_REFLECT( fc::mldsa87_private_key, (_data)(_pk_data) )

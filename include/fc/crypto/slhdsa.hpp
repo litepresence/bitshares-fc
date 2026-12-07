@@ -3,6 +3,7 @@
 #include <fc/string.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <ostream>
 #include <vector>
 #include <array>
 
@@ -17,6 +18,16 @@ enum class slhdsa_variant
    slhdsa_128s,
    slhdsa_256s
 };
+
+inline std::ostream& operator<<( std::ostream& os, slhdsa_variant v )
+{
+   switch ( v )
+   {
+      case slhdsa_variant::slhdsa_128s: return os << "slhdsa_128s";
+      case slhdsa_variant::slhdsa_256s: return os << "slhdsa_256s";
+   }
+   return os << "slhdsa_variant_unknown";
+}
 
 constexpr size_t SLH_DSA_128S_PUBLIC_KEY_SIZE  = 32;
 constexpr size_t SLH_DSA_128S_SECRET_KEY_SIZE  = 64;
@@ -43,11 +54,10 @@ class slhdsa_public_key
       bool operator!=( const slhdsa_public_key& o ) const { return !(*this == o); }
 
    private:
+      friend struct reflector<slhdsa_public_key>;
       slhdsa_variant _variant;
       std::vector<char> _data;
 };
-
-FC_REFLECT( fc::slhdsa_public_key, (_variant, _data) )
 
 /**
  * SLH-DSA private key. Agility registry entry only — not for account authority keys.
@@ -66,11 +76,10 @@ class slhdsa_private_key
       bool operator!=( const slhdsa_private_key& o ) const { return !(*this == o); }
 
    private:
+      friend struct reflector<slhdsa_private_key>;
       slhdsa_variant _variant;
       std::vector<char> _data;
 };
-
-FC_REFLECT( fc::slhdsa_private_key, (_variant, _data) )
 
 // Sign with stateful context slot tracking (caller manages one-time use).
 std::vector<char> slhdsa_sign( const slhdsa_private_key& sk,
@@ -84,5 +93,5 @@ bool slhdsa_verify( const slhdsa_public_key& pk,
 } // namespace fc
 
 #include <fc/reflect/reflect.hpp>
-FC_REFLECT_TYPENAME( fc::slhdsa_public_key )
-FC_REFLECT_TYPENAME( fc::slhdsa_private_key )
+FC_REFLECT( fc::slhdsa_public_key, (_variant)(_data) )
+FC_REFLECT( fc::slhdsa_private_key, (_variant)(_data) )
