@@ -1,0 +1,95 @@
+#pragma once
+#include <fc/fwd.hpp>
+#include <fc/string.hpp>
+#include <fc/io/raw_fwd.hpp>
+#include <fc/crypto/base58.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+#include <array>
+
+namespace fc
+{
+
+// Key material sizes (FIPS 204 Table 3 for ML-DSA-87).
+constexpr size_t ML_DSA_87_PUBLIC_KEY_SIZE  = 2592;
+constexpr size_t ML_DSA_87_SECRET_KEY_SIZE  = 4608;
+constexpr size_t ML_DSA_87_SIGNATURE_SIZE   = 4627;
+constexpr size_t ML_DSA_87_SEED_SIZE        = 32;
+
+// Base58 prefix for ML-DSA public keys (BTSMLD, SHA-384-truncated checksum).
+constexpr char ML_DSA_87_BASE58_PREFIX[] = "BTSMLD";
+
+/**
+ * ML-DSA-87 public key (verification key).
+ *
+ * Mirrors the JS PublicKeyVariant tag 1 and the python-bitshares ML-DSA-87
+ * public key. Raw data is 2592 bytes per FIPS 204.
+ */
+class mldsa87_public_key
+{
+   public:
+      mldsa87_public_key();
+      explicit mldsa87_public_key( const std::vector<char>& data ); // 2592 bytes
+      explicit mldsa87_public_key( const char* data, size_t size );
+
+      const std::vector<char>& data() const;
+      size_t                   data_size() const { return ML_DSA_87_PUBLIC_KEY_SIZE; }
+
+      bool operator==( const mldsa87_public_key& o ) const { return _data == o._data; }
+      bool operator!=( const mldsa87_public_key& o ) const { return !(*this == o); }
+
+      std::string to_base58() const;          // BTSMLD prefix, SHA-384-truncated checksum
+      static mldsa87_public_key from_base58( const std::string& s );
+
+   private:
+      std::vector<char> _data;
+};
+
+FC_REFLECT( fc::mldsa87_public_key, (_data) )
+
+/**
+ * ML-DSA-87 private key (signing key).
+ *
+ * Secret key data is 4608 bytes per FIPS 204. Hedged signing is used: the
+ * signing nonce is derived as SHA-384( secret_key || message || OS nonce )
+ * before delegating to the backend-native lattice sign.
+ */
+class mldsa87_private_key
+{
+   public:
+      mldsa87_private_key();
+      static mldsa87_private_key generate();                                                  // hedged keygen from OS entropy
+      static mldsa87_private_key from_seed( const std::array<unsigned char, 32>& seed );      // deterministic (FIPS 204)
+
+      const std::vector<char>& data() const;            // 4608 bytes
+      size_t                   data_size() const { return ML_DSA_87_SECRET_KEY_SIZE; }
+
+      mldsa87_public_key public_key() const;
+
+      std::vector<char> sign( const std::vector<char>& message ) const; // hedged signing
+      bool verify( const mldsa87_public_key& pk,
+                   const std::vector<char>& message,
+                   const std::vector<char>& signature ) const; // static-style verify
+
+   private:
+      struct impl;
+      fc::fwd<impl, 64> my;
+};
+
+FC_REFLECT( fc::mldsa87_private_key, (_data) )  // NOTE: _data is in impl; reflect raw bytes only
+
+// Hedged signing per FIPS 204: randomness = hash(secret || message || nonce_entropy).
+std::vector<char> mldsa87_sign_hedged( const mldsa87_private_key& sk,
+                                       const std::vector<char>&   message,
+                                       const std::vector<char>&   extra_entropy );
+
+bool mldsa87_verify( const mldsa87_public_key& pk,
+                     const std::vector<char>&  message,
+                     const std::vector<char>&  signature );
+
+} // namespace fc
+
+#include <fc/reflect/reflect.hpp>
+FC_REFLECT_TYPENAME( fc::mldsa87_public_key )
+FC_REFLECT_TYPENAME( fc::mldsa87_private_key )
