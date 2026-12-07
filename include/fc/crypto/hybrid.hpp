@@ -1,7 +1,7 @@
 #pragma once
 #include <fc/crypto/mlkem.hpp>
 #include <fc/crypto/sha256.hpp>   // for SHA-384 via OpenSSL fallback
-#include <fc/ecc/public_key.hpp>   // fc::ecc::public_key / private_key
+#include <fc/crypto/elliptic.hpp>  // fc::ecc::public_key / private_key
 #include <cstddef>
 #include <cstdint>
 #include <vector>

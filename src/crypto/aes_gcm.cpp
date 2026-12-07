@@ -23,12 +23,12 @@ aes_gcm_sealed_box aes_256_gcm_seal( const std::array<unsigned char, 32>& key,
       FC_THROW_EXCEPTION( fc::exception, "aes_256_gcm_seal: EVP_CIPHER_CTX_new failed" );
 
    if ( EVP_EncryptInit_ex( ctx, EVP_aes_256_gcm(), nullptr, key.data(),
-                            box.nonce.data() ) != 1 )
+                            reinterpret_cast<const unsigned char*>( box.nonce.data() ) ) != 1 )
       FC_THROW_EXCEPTION( fc::exception, "aes_256_gcm_seal: EVP_EncryptInit_ex failed" );
 
    int out_len = 0;
    if ( !aad.empty() &&
-        EVP_EncryptUpdate( ctx, nullptr, &out_len, aad.data(),
+        EVP_EncryptUpdate( ctx, nullptr, &out_len, reinterpret_cast<const unsigned char*>( aad.data() ),
                            static_cast<int>( aad.size() ) ) != 1 )
       FC_THROW_EXCEPTION( fc::exception, "aes_256_gcm_seal: AAD update failed" );
 
@@ -65,7 +65,7 @@ std::vector<char> aes_256_gcm_open( const std::array<unsigned char, 32>& key,
       FC_THROW_EXCEPTION( fc::exception, "aes_256_gcm_open: EVP_CIPHER_CTX_new failed" );
 
    if ( EVP_DecryptInit_ex( ctx, EVP_aes_256_gcm(), nullptr, key.data(),
-                            box.nonce.data() ) != 1 )
+                            reinterpret_cast<const unsigned char*>( box.nonce.data() ) ) != 1 )
       FC_THROW_EXCEPTION( fc::exception, "aes_256_gcm_open: EVP_DecryptInit_ex failed" );
 
    if ( EVP_CIPHER_CTX_ctrl( ctx, EVP_CTRL_GCM_SET_TAG, 16,
@@ -75,7 +75,7 @@ std::vector<char> aes_256_gcm_open( const std::array<unsigned char, 32>& key,
 
    int out_len = 0;
    if ( !aad.empty() &&
-        EVP_DecryptUpdate( ctx, nullptr, &out_len, aad.data(),
+        EVP_DecryptUpdate( ctx, nullptr, &out_len, reinterpret_cast<const unsigned char*>( aad.data() ),
                            static_cast<int>( aad.size() ) ) != 1 )
       FC_THROW_EXCEPTION( fc::exception, "aes_256_gcm_open: AAD update failed" );
 
