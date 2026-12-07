@@ -44,8 +44,8 @@ LIST(APPEND BOOST_COMPONENTS coroutine thread date_time filesystem system progra
 SET( Boost_USE_STATIC_LIBS ON CACHE STRING "ON or OFF" )
 
 # Configure secp256k1-zkp
-if ( WIN32 )
-    # autoconf won't work here, hard code the defines
+if ( TRUE )
+    # Build directly from source (no autotools required)
     set( SECP256K1_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/secp256k1-zkp" )
 
     file( GLOB SECP256K1_SOURCES "${SECP256K1_DIR}/src/secp256k1.c" )
@@ -60,59 +60,18 @@ if ( WIN32 )
         USE_SCALAR_8X32
         USE_SCALAR_INV_BUILTIN )
     set_target_properties( secp256k1 PROPERTIES COMPILE_DEFINITIONS "${SECP256K1_BUILD_DEFINES}" LINKER_LANGUAGE C )
-else ( WIN32 )
-    include(ExternalProject)
-
-    ExternalProject_Add( project_secp256k1
-     PREFIX ${CMAKE_CURRENT_BINARY_DIR}/vendor/secp256k1-zkp
-     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor/secp256k1-zkp
-     CONFIGURE_COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/vendor/secp256k1-zkp/configure --prefix=${CMAKE_CURRENT_BINARY_DIR}/vendor/secp256k1-zkp --with-bignum=no
-     BUILD_COMMAND make
-     INSTALL_COMMAND true
-     BUILD_BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/vendor/secp256k1-zkp/src/project_secp256k1-build/.libs/libsecp256k1.a
-    )
-
-    ExternalProject_Add_Step(project_secp256k1 autogen
-     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/vendor/secp256k1-zkp
-     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/vendor/secp256k1-zkp/autogen.sh
-     DEPENDERS configure
-    )
-
-    ExternalProject_Get_Property(project_secp256k1 binary_dir)
-
-    add_library(secp256k1 STATIC IMPORTED)
-    set_property(TARGET secp256k1 PROPERTY IMPORTED_LOCATION ${binary_dir}/.libs/libsecp256k1${CMAKE_STATIC_LIBRARY_SUFFIX})
-    set_property(TARGET secp256k1 PROPERTY INTERFACE_INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/vendor/secp256k1-zkp/include)
-    add_dependencies(secp256k1 project_secp256k1)
-    install( FILES ${binary_dir}/.libs/libsecp256k1${CMAKE_STATIC_LIBRARY_SUFFIX} DESTINATION lib/cryptonomex )
-endif ( WIN32 )
+endif()
+# Direct source build (no autotools required in minimal environment)
 # End configure secp256k1-zkp
 
 # Configure editline
-if ( NOT WIN32 )
-    include(ExternalProject)
+set( EDITLINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/editline" )
 
-    ExternalProject_Add( project_editline
-     PREFIX ${CMAKE_CURRENT_BINARY_DIR}/vendor/editline
-     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor/editline
-     CONFIGURE_COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/vendor/editline/configure --prefix=${CMAKE_CURRENT_BINARY_DIR}/vendor/editline
-     BUILD_COMMAND make
-     INSTALL_COMMAND true
-     BUILD_BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/vendor/editline/src/project_editline-build/src/.libs/libeditline.a
-    )
+file( GLOB EDITLINE_SOURCES "${EDITLINE_DIR}/src/complete.c" "${EDITLINE_DIR}/src/editline.c" "${EDITLINE_DIR}/src/sysunix.c" )
+add_library( editline ${EDITLINE_SOURCES} )
 
-    ExternalProject_Add_Step(project_editline autogen
-     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/vendor/editline
-     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/vendor/editline/autogen.sh
-     DEPENDERS configure
-    )
-    ExternalProject_Get_Property(project_editline binary_dir)
-    add_library(editline STATIC IMPORTED)
-    set_property(TARGET editline PROPERTY IMPORTED_LOCATION ${binary_dir}/src/.libs/libeditline${CMAKE_STATIC_LIBRARY_SUFFIX})
-    set_property(TARGET editline PROPERTY INTERFACE_INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/vendor/editline/include)
-    add_dependencies(editline project_editline)
-    install( FILES ${binary_dir}/src/.libs/libeditline${CMAKE_STATIC_LIBRARY_SUFFIX} DESTINATION lib/cryptonomex )
-endif ( NOT WIN32 )
+target_include_directories( editline PRIVATE "${EDITLINE_DIR}" PUBLIC "${EDITLINE_DIR}/include" )
+target_compile_definitions( editline PRIVATE _DEFAULT_SOURCE _POSIX_C_SOURCE=200809L )
 # End configure editline
 
 IF( WIN32 )
@@ -216,6 +175,13 @@ set( fc_sources
      src/crypto/elliptic_impl_priv.cpp
      src/crypto/elliptic_secp256k1.cpp
      src/crypto/rand.cpp
+     src/crypto/mldsa.cpp
+     src/crypto/mlkem.cpp
+     src/crypto/slhdsa.cpp
+     src/crypto/hybrid.cpp
+     src/crypto/aes_gcm.cpp
+     src/crypto/argon2id.cpp
+     src/crypto/pq_types.cpp
      src/network/tcp_socket.cpp
      src/network/udp_socket.cpp
      src/network/http/http_connection.cpp
@@ -323,6 +289,21 @@ if( LOG_LONG_API )
   MESSAGE( STATUS "     " )
   SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DLOG_LONG_API -DLOG_LONG_API_MAX_MS=${LOG_LONG_API_MAX_MS} -DLOG_LONG_API_WARN_MS=${LOG_LONG_API_WARN_MS}" )
   SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DLOG_LONG_API -DLOG_LONG_API_MAX_MS=${LOG_LONG_API_MAX_MS} -DLOG_LONG_API_WARN_MS=${LOG_LONG_API_WARN_MS}" )
+endif()
+
+OPTION( FC_PQ_IMPL "PQ crypto backend: openssl, aws-lc, liboqs" openssl )
+MESSAGE( STATUS "FC_PQ_IMPL: ${FC_PQ_IMPL}" )
+if( FC_PQ_IMPL STREQUAL "openssl" )
+  SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_OPENSSL" )
+  SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_OPENSSL" )
+elseif( FC_PQ_IMPL STREQUAL "aws-lc" )
+  SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_AWSLC" )
+  SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_AWSLC" )
+elseif( FC_PQ_IMPL STREQUAL "liboqs" )
+  SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+  SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+else()
+  MESSAGE( FATAL_ERROR "Unknown FC_PQ_IMPL: ${FC_PQ_IMPL}" )
 endif()
 
 target_include_directories(fc

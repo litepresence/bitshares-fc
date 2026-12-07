@@ -38,6 +38,7 @@ add_executable( all_tests all_tests.cpp
                           crypto/blind.cpp
                           crypto/rand_test.cpp
                           crypto/sha_tests.cpp
+                          crypto/pq_kat_test.cpp
                           io/json_tests.cpp
                           io/stream_tests.cpp
                           io/tcp_test.cpp
