@@ -14,8 +14,7 @@ hybrid_signature::hybrid_signature( const std::vector<char>& data )
 {
    if ( data.size() != HYBRID_SIGNATURE_SIZE )
       FC_THROW_EXCEPTION( fc::exception,
-                          "hybrid_signature: expected %zu bytes, got %zu",
-                          HYBRID_SIGNATURE_SIZE, data.size() );
+                          "hybrid_signature: size mismatch" );
    _data = data;
 }
 
@@ -23,8 +22,7 @@ hybrid_signature::hybrid_signature( const char* data, size_t size )
 {
    if ( size != HYBRID_SIGNATURE_SIZE )
       FC_THROW_EXCEPTION( fc::exception,
-                          "hybrid_signature: expected %zu bytes, got %zu",
-                          HYBRID_SIGNATURE_SIZE, size );
+                          "hybrid_signature: size mismatch" );
    _data.assign( data, data + size );
 }
 

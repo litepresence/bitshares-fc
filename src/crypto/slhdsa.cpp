@@ -15,16 +15,22 @@ namespace fc {
 namespace detail {
 
 #if defined(FC_PQ_BACKEND_OPENSSL)
-// OpenSSL 3.5 SLH-DSA (registry only).
-inline bool openssl_slhdsa_available( slhdsa_variant v );
+// OpenSSL 3.5 does not provide SLH-DSA. Stub throws at runtime.
+inline bool openssl_slhdsa_available( slhdsa_variant v ) { return false; }
 inline std::vector<char> openssl_slhdsa_sign( slhdsa_variant v,
                                                const std::vector<char>& sk,
                                                const std::vector<char>& msg,
-                                               size_t& context_slot );
-inline bool              openssl_slhdsa_verify( slhdsa_variant v,
-                                                 const std::vector<char>& pk,
-                                                 const std::vector<char>& msg,
-                                                 const std::vector<char>& sig );
+                                               size_t& context_slot )
+{
+   FC_THROW_EXCEPTION( fc::exception, "openssl_slhdsa_sign: SLH-DSA not available in OpenSSL backend" );
+}
+inline bool openssl_slhdsa_verify( slhdsa_variant v,
+                                    const std::vector<char>& pk,
+                                    const std::vector<char>& msg,
+                                    const std::vector<char>& sig )
+{
+   FC_THROW_EXCEPTION( fc::exception, "openssl_slhdsa_verify: SLH-DSA not available in OpenSSL backend" );
+}
 #endif
 
 #if defined(FC_PQ_BACKEND_AWSLC)
@@ -63,8 +69,7 @@ slhdsa_public_key::slhdsa_public_key( slhdsa_variant v, const std::vector<char>&
                      : SLH_DSA_256S_PUBLIC_KEY_SIZE;
    if ( _data.size() != expected )
       FC_THROW_EXCEPTION( fc::exception,
-                          "slhdsa_public_key: expected %zu bytes for variant, got %zu",
-                          expected, _data.size() );
+                           "slhdsa_public_key: size mismatch for variant" );
 }
 
 slhdsa_public_key::slhdsa_public_key( slhdsa_variant v, const char* data, size_t size )
@@ -75,8 +80,7 @@ slhdsa_public_key::slhdsa_public_key( slhdsa_variant v, const char* data, size_t
                      : SLH_DSA_256S_PUBLIC_KEY_SIZE;
    if ( _data.size() != expected )
       FC_THROW_EXCEPTION( fc::exception,
-                          "slhdsa_public_key: expected %zu bytes for variant, got %zu",
-                          expected, size );
+                           "slhdsa_public_key: size mismatch for variant" );
 }
 
 const std::vector<char>& slhdsa_public_key::data() const { return _data; }
@@ -91,8 +95,7 @@ slhdsa_private_key::slhdsa_private_key( slhdsa_variant v, const std::vector<char
                      : SLH_DSA_256S_SECRET_KEY_SIZE;
    if ( _data.size() != expected )
       FC_THROW_EXCEPTION( fc::exception,
-                          "slhdsa_private_key: expected %zu bytes for variant, got %zu",
-                          expected, _data.size() );
+                          "slhdsa_private_key: size mismatch for variant" );
 }
 
 slhdsa_private_key::slhdsa_private_key( slhdsa_variant v, const char* data, size_t size )
@@ -103,8 +106,7 @@ slhdsa_private_key::slhdsa_private_key( slhdsa_variant v, const char* data, size
                      : SLH_DSA_256S_SECRET_KEY_SIZE;
    if ( _data.size() != expected )
       FC_THROW_EXCEPTION( fc::exception,
-                          "slhdsa_private_key: expected %zu bytes for variant, got %zu",
-                          expected, size );
+                          "slhdsa_private_key: size mismatch for variant" );
 }
 
 const std::vector<char>& slhdsa_private_key::data() const { return _data; }

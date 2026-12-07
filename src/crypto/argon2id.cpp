@@ -16,14 +16,17 @@ namespace detail {
 // native library (libsodium / libcrypt / liboqs) when available; otherwise this
 // throws pq_exception rather than silently falling back to weak crypto.
 #if defined(FC_PQ_BACKEND_OPENSSL)
-// OpenSSL 3.x does not ship Argon2id natively; falls back to libcrypt if present.
-inline bool openssl_argon2id_available();
+// OpenSSL 3.x does not ship Argon2id natively. Stub throws at runtime.
+inline bool openssl_argon2id_available() { return false; }
 inline std::vector<char> openssl_argon2id_derive( const std::vector<char>& password,
-                                                  const std::vector<char>& salt,
-                                                  size_t                   output_len,
-                                                  uint32_t                 time_cost,
-                                                  uint32_t                 memory_kib,
-                                                  uint32_t                 parallelism );
+                                                   const std::vector<char>& salt,
+                                                   size_t                   output_len,
+                                                   uint32_t                 time_cost,
+                                                   uint32_t                 memory_kib,
+                                                   uint32_t                 parallelism )
+{
+   FC_THROW_EXCEPTION( fc::exception, "openssl_argon2id_derive: Argon2id not available in OpenSSL backend" );
+}
 #endif
 
 #if defined(FC_PQ_BACKEND_AWSLC)
@@ -60,8 +63,7 @@ std::vector<char> argon2id_derive( const std::vector<char>& password,
    // Enforce the wallet KDF floor: >= 64 MiB memory, t=3, p=1.
    if ( memory_kib < ARGON2ID_MIN_MEMORY_COST_KIB )
       FC_THROW_EXCEPTION( fc::exception,
-                          "argon2id_derive: memory_cost %u KiB below floor %u KiB (64 MiB)",
-                          memory_kib, ARGON2ID_MIN_MEMORY_COST_KIB );
+                          "argon2id_derive: memory_cost below floor (64 MiB)" );
    if ( time_cost < 1 )
       FC_THROW_EXCEPTION( fc::exception,
                           "argon2id_derive: time_cost must be >= 1" );
