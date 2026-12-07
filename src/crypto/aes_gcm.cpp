@@ -26,12 +26,12 @@ aes_gcm_sealed_box aes_256_gcm_seal( const std::array<unsigned char, 32>& key,
                             box.nonce.data() ) != 1 )
       FC_THROW_EXCEPTION( fc::exception, "aes_256_gcm_seal: EVP_EncryptInit_ex failed" );
 
+   int out_len = 0;
    if ( !aad.empty() &&
         EVP_EncryptUpdate( ctx, nullptr, &out_len, aad.data(),
                            static_cast<int>( aad.size() ) ) != 1 )
       FC_THROW_EXCEPTION( fc::exception, "aes_256_gcm_seal: AAD update failed" );
 
-   int out_len = 0;
    box.ciphertext.resize( plaintext.size() + EVP_MAX_BLOCK_LENGTH );
    if ( EVP_EncryptUpdate( ctx,
                            reinterpret_cast<unsigned char*>( box.ciphertext.data() ),
@@ -73,12 +73,12 @@ std::vector<char> aes_256_gcm_open( const std::array<unsigned char, 32>& key,
                                 reinterpret_cast<const unsigned char*>( box.tag.data() ) ) ) != 1 )
       FC_THROW_EXCEPTION( fc::exception, "aes_256_gcm_open: set tag failed" );
 
+   int out_len = 0;
    if ( !aad.empty() &&
         EVP_DecryptUpdate( ctx, nullptr, &out_len, aad.data(),
                            static_cast<int>( aad.size() ) ) != 1 )
       FC_THROW_EXCEPTION( fc::exception, "aes_256_gcm_open: AAD update failed" );
 
-   int out_len = 0;
    std::vector<char> plaintext( box.ciphertext.size() + EVP_MAX_BLOCK_LENGTH );
    if ( EVP_DecryptUpdate( ctx,
                            reinterpret_cast<unsigned char*>( plaintext.data() ),
