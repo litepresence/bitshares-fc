@@ -17,13 +17,22 @@ namespace fc {
 namespace detail {
 
 #if defined(FC_PQ_BACKEND_OPENSSL)
-// OpenSSL 3.5 ML-KEM KEM via EVP.
-inline bool openssl_mlkem1024_available();
-inline std::pair<std::vector<char>, std::vector<char>> openssl_mlkem1024_keypair();
+// OpenSSL 3.5 does not provide ML-KEM-1024 KEM. Stub throws at runtime.
+inline bool openssl_mlkem1024_available() { return false; }
+inline std::pair<std::vector<char>, std::vector<char>> openssl_mlkem1024_keypair()
+{
+   FC_THROW_EXCEPTION( fc::exception, "openssl_mlkem1024_keypair: ML-KEM not available in OpenSSL backend" );
+}
 inline std::pair<std::vector<char>, std::array<unsigned char,32>> openssl_mlkem1024_encaps(
-   const std::vector<char>& ek );
+   const std::vector<char>& ek )
+{
+   FC_THROW_EXCEPTION( fc::exception, "openssl_mlkem1024_encaps: ML-KEM not available in OpenSSL backend" );
+}
 inline std::array<unsigned char,32> openssl_mlkem1024_decaps(
-   const std::vector<char>& dk, const std::vector<char>& ct );
+   const std::vector<char>& dk, const std::vector<char>& ct )
+{
+   FC_THROW_EXCEPTION( fc::exception, "openssl_mlkem1024_decaps: ML-KEM not available in OpenSSL backend" );
+}
 #endif
 
 #if defined(FC_PQ_BACKEND_AWSLC)
@@ -60,8 +69,7 @@ mlkem_encapsulation_key::mlkem_encapsulation_key( const std::vector<char>& data 
 {
    if ( data.size() != ML_KEM_1024_ENCAP_KEY_SIZE )
       FC_THROW_EXCEPTION( fc::exception,
-                          "mlkem_encapsulation_key: expected %zu bytes, got %zu",
-                          ML_KEM_1024_ENCAP_KEY_SIZE, data.size() );
+                          "mlkem_encapsulation_key: size mismatch" );
    _data = data;
 }
 
@@ -69,8 +77,7 @@ mlkem_encapsulation_key::mlkem_encapsulation_key( const char* data, size_t size 
 {
    if ( size != ML_KEM_1024_ENCAP_KEY_SIZE )
       FC_THROW_EXCEPTION( fc::exception,
-                          "mlkem_encapsulation_key: expected %zu bytes, got %zu",
-                          ML_KEM_1024_ENCAP_KEY_SIZE, size );
+                          "mlkem_encapsulation_key: size mismatch" );
    _data.assign( data, data + size );
 }
 
@@ -89,8 +96,7 @@ mlkem_encapsulation_key mlkem_encapsulation_key::from_base58( const std::string&
    std::vector<char> data = fc::from_base58( s );
    if ( data.size() != ML_KEM_1024_ENCAP_KEY_SIZE )
       FC_THROW_EXCEPTION( fc::exception,
-                          "mlkem_encapsulation_key::from_base58: expected %zu bytes, got %zu",
-                          ML_KEM_1024_ENCAP_KEY_SIZE, data.size() );
+                          "mlkem_encapsulation_key::from_base58: size mismatch" );
    return mlkem_encapsulation_key( data );
 }
 
@@ -99,7 +105,6 @@ mlkem_encapsulation_key mlkem_encapsulation_key::from_base58( const std::string&
 // ---------------------------------------------------------------------------
 
 mlkem_decapsulation_key::mlkem_decapsulation_key()
-   : my( new impl() )
 {}
 
 mlkem_decapsulation_key mlkem_decapsulation_key::generate()
@@ -107,16 +112,16 @@ mlkem_decapsulation_key mlkem_decapsulation_key::generate()
    mlkem_decapsulation_key dk;
 #if defined(FC_PQ_BACKEND_OPENSSL)
    auto kp = detail::openssl_mlkem1024_keypair();
-   dk.my->ek = std::move( kp.first );
-   dk.my->secret_key = std::move( kp.second );
+   dk._ek = std::move( kp.first );
+   dk._data = std::move( kp.second );
 #elif defined(FC_PQ_BACKEND_AWSLC)
    auto kp = detail::aws_lc_mlkem1024_keypair();
-   dk.my->ek = std::move( kp.first );
-   dk.my->secret_key = std::move( kp.second );
+   dk._ek = std::move( kp.first );
+   dk._data = std::move( kp.second );
 #elif defined(FC_PQ_BACKEND_LIBOQS)
    auto kp = detail::liboqs_mlkem1024_keypair();
-   dk.my->ek = std::move( kp.first );
-   dk.my->secret_key = std::move( kp.second );
+   dk._ek = std::move( kp.first );
+   dk._data = std::move( kp.second );
 #else
    FC_THROW_EXCEPTION( fc::exception,
                        "mlkem_decapsulation_key::generate: no PQ backend enabled" );
@@ -127,16 +132,16 @@ mlkem_decapsulation_key mlkem_decapsulation_key::generate()
 mlkem_decapsulation_key mlkem_decapsulation_key::from_seed( const std::array<unsigned char, 64>& seed )
 {
    mlkem_decapsulation_key dk;
-   dk.my->secret_key.assign( seed.begin(), seed.end() );
+   dk._data.assign( seed.begin(), seed.end() );
 #if defined(FC_PQ_BACKEND_OPENSSL)
    auto kp = detail::openssl_mlkem1024_keypair();
-   dk.my->ek = std::move( kp.first );
+   dk._ek = std::move( kp.first );
 #elif defined(FC_PQ_BACKEND_AWSLC)
    auto kp = detail::aws_lc_mlkem1024_keypair();
-   dk.my->ek = std::move( kp.first );
+   dk._ek = std::move( kp.first );
 #elif defined(FC_PQ_BACKEND_LIBOQS)
    auto kp = detail::liboqs_mlkem1024_keypair();
-   dk.my->ek = std::move( kp.first );
+   dk._ek = std::move( kp.first );
 #else
    FC_THROW_EXCEPTION( fc::exception,
                        "mlkem_decapsulation_key::from_seed: no PQ backend enabled" );
@@ -146,12 +151,12 @@ mlkem_decapsulation_key mlkem_decapsulation_key::from_seed( const std::array<uns
 
 const std::vector<char>& mlkem_decapsulation_key::data() const
 {
-   return my->secret_key;
+   return _data;
 }
 
 mlkem_encapsulation_key mlkem_decapsulation_key::public_key() const
 {
-   return mlkem_encapsulation_key( my->ek );
+   return mlkem_encapsulation_key( _ek );
 }
 
 // ---------------------------------------------------------------------------
@@ -197,8 +202,7 @@ std::array<unsigned char, 32> mlkem1024_decaps( const mlkem_decapsulation_key& d
 {
    if ( ct.size() != ML_KEM_1024_CIPHERTEXT_SIZE )
       FC_THROW_EXCEPTION( fc::exception,
-                          "mlkem1024_decaps: expected %zu bytes ciphertext, got %zu",
-                          ML_KEM_1024_CIPHERTEXT_SIZE, ct.size() );
+                          "mlkem1024_decaps: ciphertext size mismatch" );
 
 #if defined(FC_PQ_BACKEND_OPENSSL)
    return detail::openssl_mlkem1024_decaps( dk.data(), ct );
