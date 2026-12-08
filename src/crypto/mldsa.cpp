@@ -7,6 +7,7 @@
 #include <fc/log/logger.hpp>
 #include <openssl/sha.h>
 #include <openssl/evp.h>
+#include <openssl/rand.h>
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
@@ -248,9 +249,13 @@ mldsa87_public_key mldsa87_private_key::public_key() const
 std::vector<char> mldsa87_private_key::sign( const std::vector<char>& message ) const
 {
    // Hedged entropy: SHA-384( secret_key || message || OS_random_nonce ).
+   // Use OpenSSL RAND_bytes (FIPS-approved DRBG) instead of std::rand() which
+   // is not a cryptographic RNG.
    std::vector<char> os_nonce( 32 );
-   for ( size_t i = 0; i < os_nonce.size(); ++i )
-      os_nonce[i] = static_cast<char>( std::rand() );
+   if ( RAND_bytes( reinterpret_cast<unsigned char*>( os_nonce.data() ),
+                    static_cast<int>( os_nonce.size() ) ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception,
+                          "mldsa87_private_key::sign: RAND_bytes failed" );
 
    SHA512_CTX ctx;
    SHA384_Init( &ctx );
