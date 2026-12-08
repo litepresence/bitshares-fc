@@ -86,8 +86,30 @@ bool mldsa87_verify( const mldsa87_public_key& pk,
                      const std::vector<char>&  message,
                      const std::vector<char>&  signature );
 
+/**
+ * ML-DSA-87 signature. Raw data is 4627 bytes per FIPS 204.
+ */
+class mldsa87_signature
+{
+   public:
+      mldsa87_signature();
+      explicit mldsa87_signature( const std::vector<char>& data ); // 4627 bytes
+      explicit mldsa87_signature( const char* data, size_t size );
+
+      const std::vector<char>& data() const;
+      size_t                   data_size() const { return ML_DSA_87_SIGNATURE_SIZE; }
+
+      bool operator==( const mldsa87_signature& o ) const { return _data == o._data; }
+      bool operator!=( const mldsa87_signature& o ) const { return !(*this == o); }
+
+   private:
+      friend struct reflector<mldsa87_signature>;
+      std::vector<char> _data;
+};
+
 } // namespace fc
 
 #include <fc/reflect/reflect.hpp>
 FC_REFLECT( fc::mldsa87_public_key, (_data) )
 FC_REFLECT( fc::mldsa87_private_key, (_data)(_pk_data) )
+FC_REFLECT( fc::mldsa87_signature, (_data) )

@@ -284,6 +284,31 @@ bool mldsa87_private_key::verify( const mldsa87_public_key& pk,
    return mldsa87_verify( pk, message, signature );
 }
 
+mldsa87_signature::mldsa87_signature()
+   : _data( ML_DSA_87_SIGNATURE_SIZE, 0 )
+{}
+
+mldsa87_signature::mldsa87_signature( const std::vector<char>& data )
+{
+   if ( data.size() != ML_DSA_87_SIGNATURE_SIZE )
+      FC_THROW_EXCEPTION( fc::exception,
+                          "mldsa87_signature: size mismatch" );
+   _data = data;
+}
+
+mldsa87_signature::mldsa87_signature( const char* data, size_t size )
+{
+   if ( size != ML_DSA_87_SIGNATURE_SIZE )
+      FC_THROW_EXCEPTION( fc::exception,
+                          "mldsa87_signature: size mismatch" );
+   _data.assign( data, data + size );
+}
+
+const std::vector<char>& mldsa87_signature::data() const
+{
+   return _data;
+}
+
 // ---------------------------------------------------------------------------
 // Free functions
 // ---------------------------------------------------------------------------

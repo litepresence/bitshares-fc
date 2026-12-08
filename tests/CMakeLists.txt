@@ -37,6 +37,7 @@ add_executable( all_tests all_tests.cpp
                           crypto/bigint_test.cpp
                           crypto/blind.cpp
                           crypto/ecdh_ct_test.cpp
+                          crypto/pq_codec_test.cpp
                           crypto/rand_test.cpp
                           crypto/sha_tests.cpp
                           crypto/pq_kat_test.cpp
