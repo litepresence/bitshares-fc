@@ -43,6 +43,7 @@ constexpr size_t SLH_DSA_256S_SIGNATURE_SIZE   = 29792;  // approx; FIPS 205 tab
 class slhdsa_public_key
 {
    public:
+      slhdsa_public_key() : _variant( slhdsa_variant::slhdsa_128s ), _data() {}
       explicit slhdsa_public_key( slhdsa_variant v, const std::vector<char>& data );
       explicit slhdsa_public_key( slhdsa_variant v, const char* data, size_t size );
 
@@ -95,3 +96,4 @@ bool slhdsa_verify( const slhdsa_public_key& pk,
 #include <fc/reflect/reflect.hpp>
 FC_REFLECT( fc::slhdsa_public_key, (_variant)(_data) )
 FC_REFLECT( fc::slhdsa_private_key, (_variant)(_data) )
+FC_REFLECT_ENUM( fc::slhdsa_variant, (slhdsa_128s)(slhdsa_256s) )

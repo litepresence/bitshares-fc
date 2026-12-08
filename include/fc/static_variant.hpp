@@ -131,6 +131,8 @@ public:
     };
     using flat_set_type = flat_set<static_variant, type_lt>;
 
+    bool operator<( const static_variant& o ) const { return type_lt()( *this, o ); }
+
     /// Import the value from a foreign static_variant with types not in this one, and throw if the value is an
     /// incompatible type
     template<typename... Other>
