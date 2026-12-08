@@ -3,6 +3,7 @@
 #include <fc/crypto/base58.hpp>
 #include <fc/crypto/hmac.hpp>
 #include <fc/crypto/openssl.hpp>
+#include <fc/crypto/rand.hpp>
 #include <fc/crypto/sha512.hpp>
 
 #include <fc/fwd_impl.hpp>
@@ -24,6 +25,11 @@ namespace fc { namespace ecc {
     {
         const secp256k1_context_t* _get_context() {
             static secp256k1_context_t* ctx = secp256k1_context_create(SECP256K1_CONTEXT_VERIFY | SECP256K1_CONTEXT_SIGN | SECP256K1_CONTEXT_RANGEPROOF | SECP256K1_CONTEXT_COMMIT );
+            // Context randomization adds blinding to protect against side-channel
+            // attacks on scalar multiplication. The seed is re-drawn on first call.
+            unsigned char seed[32];
+            fc::rand_bytes( (char*) seed, 32 );
+            secp256k1_context_randomize( ctx, seed );
             return ctx;
         }
 
