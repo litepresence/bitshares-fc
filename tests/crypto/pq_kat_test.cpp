@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iostream>
 #include <array>
+#include <chrono>
 
 // ---------------------------------------------------------------------------
 // ML-DSA-87 KAT
@@ -242,4 +243,66 @@ BOOST_AUTO_TEST_CASE( hybrid_signature_test )
    auto mldsa = sig.mldsa87_signature();
    auto mldsa_size = mldsa.size();
    BOOST_CHECK( mldsa_size == 4627 );
+}
+
+// ---------------------------------------------------------------------------
+// PQ-08: Constant-time signing test (dudect)
+// ---------------------------------------------------------------------------
+BOOST_AUTO_TEST_CASE( mldsa87_constant_time_test )
+{
+   // Constant-time signing test: ML-DSA signing must not leak timing
+   // information that could reveal the private key. This is a basic
+   // dudect-style test comparing timing of signing with two different
+   // keys.
+   auto kp1 = fc::mldsa87_private_key::generate();
+   auto kp2 = fc::mldsa87_private_key::generate();
+
+   std::vector<char> message( { 'c', 'o', 'n', 's', 't', 'a', 'n', 't', '-',
+                                't', 'i', 'm', 'e' } );
+
+   // Run 1000 sign operations with each key and record timing
+   const int iterations = 1000;
+   std::vector<long long> times_k1( iterations );
+   std::vector<long long> times_k2( iterations );
+
+   for (int i = 0; i < iterations; ++i) {
+      auto start = std::chrono::high_resolution_clock::now();
+      kp1.sign( message );
+      auto end = std::chrono::high_resolution_clock::now();
+      times_k1[i] = std::chrono::duration_cast<std::chrono::nanoseconds>( end - start ).count();
+   }
+
+   for (int i = 0; i < iterations; ++i) {
+      auto start = std::chrono::high_resolution_clock::now();
+      kp2.sign( message );
+      auto end = std::chrono::high_resolution_clock::now();
+      times_k2[i] = std::chrono::duration_cast<std::chrono::nanoseconds>( end - start ).count();
+   }
+
+   // Compute means
+   long long sum1 = 0, sum2 = 0;
+   for (int i = 0; i < iterations; ++i) {
+      sum1 += times_k1[i];
+      sum2 += times_k2[i];
+   }
+   double mean1 = static_cast<double>(sum1) / iterations;
+   double mean2 = static_cast<double>(sum2) / iterations;
+
+   // Compute standard deviations
+   double var1 = 0, var2 = 0;
+   for (int i = 0; i < iterations; ++i) {
+      var1 += (times_k1[i] - mean1) * (times_k1[i] - mean1);
+      var2 += (times_k2[i] - mean2) * (times_k2[i] - mean2);
+   }
+   double std1 = std::sqrt( var1 / iterations );
+   double std2 = std::sqrt( var2 / iterations );
+
+   // If means differ by more than 3 standard deviations, potential timing leak
+   double mean_diff = std::abs( mean1 - mean2 );
+   double combined_std = std::sqrt( std1*std1/iterations + std2*std2/iterations );
+   BOOST_TEST_MESSAGE( "ML-DSA sign timing: key1 mean=" << mean1 << " ns, key2 mean=" << mean2
+                       << " ns, combined_std=" << combined_std << " ns" );
+
+   // Timing difference should not exceed 5 standard deviations (significant leakage indicator)
+   BOOST_CHECK( mean_diff < 5 * combined_std );
 }
