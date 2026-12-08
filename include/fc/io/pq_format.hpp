@@ -1,0 +1,74 @@
+#pragma once
+#include <fc/io/raw_fwd.hpp>
+#include <cstdint>
+
+namespace fc { namespace raw {
+
+//------------------------------------------------------------------------------
+// Serialization format selection.
+// legacy:     emit genesis-era bytes only (PQ-gated fields emit zero bytes)
+// current:    emit full bytes including PQ-gated fields
+//------------------------------------------------------------------------------
+enum class pq_format : uint8_t {
+   legacy  = 0,
+   current = 1
+};
+
+// Thread-local format selection. Defaults to legacy so that all existing
+// serialization code continues to emit genesis-era bytes unless explicitly
+// switched to current.
+inline pq_format& get_pq_format();
+inline void   set_pq_format( pq_format f );
+
+// RAII scope guard: temporarily set the format and restore on destruction.
+struct scoped_pq_format
+{
+   explicit scoped_pq_format( pq_format f );
+   ~scoped_pq_format();
+
+private:
+   pq_format _previous;
+};
+
+//------------------------------------------------------------------------------
+// pq_gated<T>: a field that emits zero bytes in legacy format and normal bytes
+// in current format. Use for genesis-era structures that need PQ fields without
+// breaking legacy wire compatibility.
+//------------------------------------------------------------------------------
+template<typename T>
+struct pq_gated
+{
+   T value;
+
+   pq_gated() = default;
+   explicit pq_gated( const T& v ) : value( v ) {}
+};
+
+// pack/unpack/pack_size for pq_gated<T>
+template<typename Stream>
+inline void pack( Stream& s, const pq_gated<T>& g, uint32_t _max_depth = FC_PACK_MAX_DEPTH )
+{
+   FC_ASSERT( _max_depth > 0 );
+   if ( get_pq_format() == pq_format::current )
+      fc::raw::pack( s, g.value, _max_depth );
+   // legacy: emit zero bytes
+}
+
+template<typename Stream>
+inline void unpack( Stream& s, pq_gated<T>& g, uint32_t _max_depth = FC_PACK_MAX_DEPTH )
+{
+   FC_ASSERT( _max_depth > 0 );
+   if ( get_pq_format() == pq_format::current )
+      fc::raw::unpack( s, g.value, _max_depth );
+   // legacy: leave g.value default-constructed
+}
+
+template<typename T>
+inline size_t pack_size( const pq_gated<T>& g )
+{
+   if ( get_pq_format() == pq_format::current )
+      return fc::raw::pack_size( g.value );
+   return 0; // legacy: zero bytes
+}
+
+}} // namespace fc::raw
