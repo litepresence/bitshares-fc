@@ -10,6 +10,7 @@
 #include <fc/filesystem.hpp>
 #include <fc/exception/exception.hpp>
 #include <fc/io/raw_fwd.hpp>
+#include <fc/container/zeroed_array.hpp>
 #include <algorithm>
 #include <map>
 #include <deque>
@@ -486,6 +487,19 @@ namespace fc {
         template<typename Stream>
         static inline void unpack( Stream& s, uint8_t& v, uint32_t _max_depth ) {
            s.read( (char*)&v, 1 );
+        }
+      };
+
+      // Specialization for zero_initialized_array<unsigned char, N>
+      template<size_t N>
+      struct if_class< zero_initialized_array<unsigned char, N>, void > {
+        template<typename Stream>
+        static inline void pack( Stream& s, const zero_initialized_array<unsigned char, N>& v, uint32_t _max_depth ) {
+           s.write( (const char*)v.data(), N );
+        }
+        template<typename Stream>
+        static inline void unpack( Stream& s, zero_initialized_array<unsigned char, N>& v, uint32_t _max_depth ) {
+           s.read( (char*)v.data(), N );
         }
       };
 
