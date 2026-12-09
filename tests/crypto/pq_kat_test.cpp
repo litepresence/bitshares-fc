@@ -49,14 +49,7 @@ BOOST_AUTO_TEST_CASE( ml_dsa_87_kat_test )
 // ---------------------------------------------------------------------------
 BOOST_AUTO_TEST_CASE( ml_kem_1024_kat_test )
 {
-   // ML-KEM-1024 not available in OpenSSL 3.5 backend; requires liboqs or AWS-LC.
-   fc::mlkem_decapsulation_key kp;
-   try {
-      kp = fc::mlkem_decapsulation_key::generate();
-   } catch ( const fc::exception& e ) {
-      BOOST_TEST_MESSAGE( "ML-KEM-1024 skipped: " << e.what() );
-      return;
-   }
+   auto kp = fc::mlkem_decapsulation_key::generate();
 
    BOOST_CHECK( kp.public_key().data().size() == 1568 );
    BOOST_CHECK( kp.data().size() == 3168 );

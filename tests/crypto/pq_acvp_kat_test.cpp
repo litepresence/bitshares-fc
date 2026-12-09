@@ -93,3 +93,67 @@ BOOST_AUTO_TEST_CASE( acvp_ml_dsa_87_rejects_invalid_signature )
    fc::mldsa87_public_key pk( pk_data );
    BOOST_CHECK( !fc::mldsa87_verify( pk, message, signature ) );
 }
+
+// ---------------------------------------------------------------------------
+// ML-KEM-1024 ACVP KATs
+// ---------------------------------------------------------------------------
+
+BOOST_AUTO_TEST_CASE( acvp_ml_kem_1024_keygen_from_seed )
+{
+   auto seed_bytes = from_hex( fc_acvp::ML_KEM_1024_KEYGEN_SEED );
+   BOOST_REQUIRE_EQUAL( seed_bytes.size(), 64u );
+   std::array<unsigned char, 64> seed;
+   std::copy( seed_bytes.begin(), seed_bytes.end(), seed.begin() );
+
+   auto dk = fc::mlkem_decapsulation_key::from_seed( seed );
+   auto expected_dk = from_hex( fc_acvp::ML_KEM_1024_KEYGEN_DK );
+   auto expected_ek = from_hex( fc_acvp::ML_KEM_1024_KEYGEN_EK );
+   BOOST_CHECK_EQUAL_COLLECTIONS( dk.data().begin(), dk.data().end(),
+                                  expected_dk.begin(), expected_dk.end() );
+   auto ek = dk.public_key();
+   BOOST_CHECK_EQUAL_COLLECTIONS( ek.data().begin(), ek.data().end(),
+                                  expected_ek.begin(), expected_ek.end() );
+
+   auto dk2 = fc::mlkem_decapsulation_key::from_seed( seed );
+   BOOST_CHECK( dk.data() == dk2.data() );
+   BOOST_CHECK( ek == dk2.public_key() );
+}
+
+BOOST_AUTO_TEST_CASE( acvp_ml_kem_1024_decapsulates_known_ciphertext )
+{
+   auto dk_bytes = from_hex( fc_acvp::ML_KEM_1024_DECAPS_DK );
+   auto ct = from_hex( fc_acvp::ML_KEM_1024_DECAPS_CT );
+   auto expected_ss = from_hex( fc_acvp::ML_KEM_1024_DECAPS_SS );
+   auto dk = fc::mlkem_decapsulation_key::from_data( dk_bytes );
+   auto ss = fc::mlkem1024_decaps( dk, ct );
+   BOOST_CHECK( std::equal( ss.begin(), ss.end(), expected_ss.begin(),
+                            []( unsigned char a, char b ) {
+                               return a == static_cast<unsigned char>( b );
+                            } ) );
+}
+
+BOOST_AUTO_TEST_CASE( ml_kem_1024_encaps_decaps_roundtrip )
+{
+   auto kp = fc::mlkem1024_keypair();
+   auto enc = fc::mlkem1024_encaps( kp.first );
+   BOOST_CHECK_EQUAL( enc.ciphertext.size(), fc::ML_KEM_1024_CIPHERTEXT_SIZE );
+   auto ss = fc::mlkem1024_decaps( kp.second, enc.ciphertext );
+   BOOST_CHECK_EQUAL_COLLECTIONS( ss.begin(), ss.end(),
+                                  enc.shared_secret.begin(), enc.shared_secret.end() );
+}
+
+BOOST_AUTO_TEST_CASE( ml_kem_1024_rejects_wrong_ciphertext_size )
+{
+   auto kp = fc::mlkem1024_keypair();
+   std::vector<char> bad( fc::ML_KEM_1024_CIPHERTEXT_SIZE - 1, 0 );
+   BOOST_CHECK_THROW( fc::mlkem1024_decaps( kp.second, bad ), fc::exception );
+}
+
+BOOST_AUTO_TEST_CASE( ml_kem_1024_implicit_rejection_differs )
+{
+   auto a = fc::mlkem1024_keypair();
+   auto b = fc::mlkem1024_keypair();
+   auto enc = fc::mlkem1024_encaps( a.first );
+   auto ss = fc::mlkem1024_decaps( b.second, enc.ciphertext );
+   BOOST_CHECK( ss != enc.shared_secret );
+}
