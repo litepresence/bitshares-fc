@@ -2,9 +2,11 @@
 #include <fc/fwd_impl.hpp>
 #include <fc/exception/exception.hpp>
 #include <fc/string.hpp>
+#include <openssl/evp.h>
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
+#include <memory>
 
 namespace fc {
 
@@ -15,21 +17,72 @@ namespace fc {
 namespace detail {
 
 #if defined(FC_PQ_BACKEND_OPENSSL)
-// OpenSSL 3.5 does not provide SLH-DSA. Stub throws at runtime.
-inline bool openssl_slhdsa_available( slhdsa_variant v ) { return false; }
+inline const char* openssl_slhdsa_name( slhdsa_variant v )
+{
+   return ( v == slhdsa_variant::slhdsa_128s ) ? "SLH-DSA-SHA2-128s" : "SLH-DSA-SHA2-256s";
+}
+
+inline bool openssl_slhdsa_available( slhdsa_variant v )
+{
+   std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
+      EVP_PKEY_CTX_new_from_name( nullptr, openssl_slhdsa_name( v ), nullptr ), EVP_PKEY_CTX_free );
+   return ctx != nullptr;
+}
+
 inline std::vector<char> openssl_slhdsa_sign( slhdsa_variant v,
                                                const std::vector<char>& sk,
                                                const std::vector<char>& msg,
                                                size_t& context_slot )
 {
-   FC_THROW_EXCEPTION( fc::exception, "openssl_slhdsa_sign: SLH-DSA not available in OpenSSL backend" );
+   (void)context_slot;
+
+   std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey(
+      EVP_PKEY_new_raw_private_key_ex( nullptr, openssl_slhdsa_name( v ), nullptr,
+                                       reinterpret_cast<const unsigned char*>( sk.data() ), sk.size() ),
+      EVP_PKEY_free );
+   if ( !pkey )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_slhdsa_sign: cannot import private key" );
+
+   std::unique_ptr<EVP_MD_CTX, decltype( &EVP_MD_CTX_free )> ctx( EVP_MD_CTX_new(), EVP_MD_CTX_free );
+   if ( !ctx )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_slhdsa_sign: cannot create digest context" );
+   if ( EVP_DigestSignInit( ctx.get(), nullptr, nullptr, nullptr, pkey.get() ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_slhdsa_sign: DigestSignInit failed" );
+
+   size_t sig_len = 0;
+   if ( EVP_DigestSign( ctx.get(), nullptr, &sig_len,
+                        reinterpret_cast<const unsigned char*>( msg.data() ), msg.size() ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_slhdsa_sign: cannot size signature" );
+
+   std::vector<char> sig( sig_len );
+   if ( EVP_DigestSign( ctx.get(), reinterpret_cast<unsigned char*>( sig.data() ), &sig_len,
+                        reinterpret_cast<const unsigned char*>( msg.data() ), msg.size() ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_slhdsa_sign: signing failed" );
+   sig.resize( sig_len );
+   return sig;
 }
+
 inline bool openssl_slhdsa_verify( slhdsa_variant v,
                                     const std::vector<char>& pk,
                                     const std::vector<char>& msg,
                                     const std::vector<char>& sig )
 {
-   FC_THROW_EXCEPTION( fc::exception, "openssl_slhdsa_verify: SLH-DSA not available in OpenSSL backend" );
+   std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey(
+      EVP_PKEY_new_raw_public_key_ex( nullptr, openssl_slhdsa_name( v ), nullptr,
+                                      reinterpret_cast<const unsigned char*>( pk.data() ), pk.size() ),
+      EVP_PKEY_free );
+   if ( !pkey )
+      return false;
+
+   std::unique_ptr<EVP_MD_CTX, decltype( &EVP_MD_CTX_free )> ctx( EVP_MD_CTX_new(), EVP_MD_CTX_free );
+   if ( !ctx )
+      return false;
+   if ( EVP_DigestVerifyInit( ctx.get(), nullptr, nullptr, nullptr, pkey.get() ) != 1 )
+      return false;
+
+   return EVP_DigestVerify( ctx.get(),
+                            reinterpret_cast<const unsigned char*>( sig.data() ), sig.size(),
+                            reinterpret_cast<const unsigned char*>( msg.data() ), msg.size() ) == 1;
 }
 #endif
 

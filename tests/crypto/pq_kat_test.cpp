@@ -65,40 +65,6 @@ BOOST_AUTO_TEST_CASE( ml_kem_1024_kat_test )
 }
 
 // ---------------------------------------------------------------------------
-// SLH-DSA KAT (registry only, verify)
-// ---------------------------------------------------------------------------
-BOOST_AUTO_TEST_CASE( slhdsa_128s_kat_test )
-{
-   // SLH-DSA not available in OpenSSL 3.5 backend; requires liboqs or AWS-LC.
-   // SLH-DSA is registry-only (agility slot), never used for account keys.
-   try {
-      std::vector<char> pk_data( fc::SLH_DSA_128S_PUBLIC_KEY_SIZE, 0x42 );
-      fc::slhdsa_public_key pk( fc::slhdsa_variant::slhdsa_128s, pk_data );
-      size_t context_slot = 0;
-      auto sig = fc::slhdsa_sign( fc::slhdsa_private_key( fc::slhdsa_variant::slhdsa_128s,
-                                                          std::vector<char>( fc::SLH_DSA_128S_SECRET_KEY_SIZE, 0x43 ) ),
-                                  { 'm', 's', 'g' }, context_slot );
-      (void)sig;
-      (void)pk;
-   } catch ( const fc::exception& e ) {
-      BOOST_TEST_MESSAGE( "SLH-DSA skipped: " << e.what() );
-      return;
-   }
-
-   std::vector<char> pk_data( fc::SLH_DSA_128S_PUBLIC_KEY_SIZE, 0x42 );
-   std::vector<char> sk_data( fc::SLH_DSA_128S_SECRET_KEY_SIZE, 0x43 );
-   fc::slhdsa_public_key pk( fc::slhdsa_variant::slhdsa_128s, pk_data );
-   fc::slhdsa_private_key sk( fc::slhdsa_variant::slhdsa_128s, sk_data );
-
-   BOOST_CHECK( pk.variant() == fc::slhdsa_variant::slhdsa_128s );
-   BOOST_CHECK( sk.variant() == fc::slhdsa_variant::slhdsa_128s );
-
-   size_t context_slot = 0;
-   auto sig = fc::slhdsa_sign( sk, { 'm', 's', 'g' }, context_slot );
-   BOOST_CHECK( fc::slhdsa_verify( pk, { 'm', 's', 'g' }, sig ) );
-}
-
-// ---------------------------------------------------------------------------
 // Hybrid SP 800-56C combiner KAT
 // ---------------------------------------------------------------------------
 BOOST_AUTO_TEST_CASE( hybrid_kat_test )

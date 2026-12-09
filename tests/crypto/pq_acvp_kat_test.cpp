@@ -157,3 +157,41 @@ BOOST_AUTO_TEST_CASE( ml_kem_1024_implicit_rejection_differs )
    auto ss = fc::mlkem1024_decaps( b.second, enc.ciphertext );
    BOOST_CHECK( ss != enc.shared_secret );
 }
+
+// ---------------------------------------------------------------------------
+// SLH-DSA ACVP KATs
+// ---------------------------------------------------------------------------
+
+BOOST_AUTO_TEST_CASE( acvp_slhdsa_128s_sign_verify_roundtrip )
+{
+   auto pk_data = from_hex( fc_acvp::SLH_DSA_128S_KEYGEN_PK );
+   auto sk_data = from_hex( fc_acvp::SLH_DSA_128S_KEYGEN_SK );
+   fc::slhdsa_public_key pk( fc::slhdsa_variant::slhdsa_128s, pk_data );
+   fc::slhdsa_private_key sk( fc::slhdsa_variant::slhdsa_128s, sk_data );
+
+   std::vector<char> message( { 'b', 't', 's', '-', 's', 'l', 'h' } );
+   size_t context_slot = 0;
+   auto sig = fc::slhdsa_sign( sk, message, context_slot );
+   BOOST_CHECK_EQUAL( sig.size(), fc::SLH_DSA_128S_SIGNATURE_SIZE );
+   BOOST_CHECK( fc::slhdsa_verify( pk, message, sig ) );
+
+   message[0] ^= 0x01;
+   BOOST_CHECK( !fc::slhdsa_verify( pk, message, sig ) );
+}
+
+BOOST_AUTO_TEST_CASE( acvp_slhdsa_128s_rejects_invalid_signature )
+{
+   auto pk_data = from_hex( fc_acvp::SLH_DSA_128S_SIGVER_PK );
+   auto message = from_hex( fc_acvp::SLH_DSA_128S_SIGVER_MSG );
+   auto signature = from_hex( fc_acvp::SLH_DSA_128S_SIGVER_SIG );
+   fc::slhdsa_public_key pk( fc::slhdsa_variant::slhdsa_128s, pk_data );
+   BOOST_CHECK( !fc::slhdsa_verify( pk, message, signature ) );
+}
+
+BOOST_AUTO_TEST_CASE( slhdsa_rejects_wrong_key_length )
+{
+   BOOST_CHECK_THROW(
+      fc::slhdsa_public_key( fc::slhdsa_variant::slhdsa_128s,
+                             std::vector<char>( 31, 0 ) ),
+      fc::exception );
+}
