@@ -13,7 +13,7 @@ namespace fc
 
 // Key material sizes (FIPS 204 Table 3 for ML-DSA-87).
 constexpr size_t ML_DSA_87_PUBLIC_KEY_SIZE  = 2592;
-constexpr size_t ML_DSA_87_SECRET_KEY_SIZE  = 4608;
+constexpr size_t ML_DSA_87_SECRET_KEY_SIZE  = 4896;
 constexpr size_t ML_DSA_87_SIGNATURE_SIZE   = 4627;
 constexpr size_t ML_DSA_87_SEED_SIZE        = 32;
 
@@ -50,7 +50,7 @@ class mldsa87_public_key
 /**
  * ML-DSA-87 private key (signing key).
  *
- * Secret key data is 4608 bytes per FIPS 204. Hedged signing is used: the
+ * Secret key data is 4896 bytes per FIPS 204. Hedged signing is used: the
  * signing nonce is derived as SHA-384( secret_key || message || OS nonce )
  * before delegating to the backend-native lattice sign.
  */
@@ -62,7 +62,7 @@ class mldsa87_private_key
       static mldsa87_private_key from_seed( const std::array<unsigned char, 32>& seed );      // deterministic (FIPS 204)
 
       const std::vector<char>& data() const;            // OpenSSL-native secret key (4896 bytes with OpenSSL backend)
-      size_t                   data_size() const { return ML_DSA_87_SECRET_KEY_SIZE; }  // FIPS 204 spec size: 4608 bytes
+      size_t                   data_size() const { return ML_DSA_87_SECRET_KEY_SIZE; }  // FIPS 204 spec size: 4896 bytes
 
       mldsa87_public_key public_key() const;
 
@@ -73,7 +73,7 @@ class mldsa87_private_key
 
    private:
       friend struct reflector<mldsa87_private_key>;
-      std::vector<char> _data;           // 4608-byte secret key
+      std::vector<char> _data;           // 4896-byte secret key
       std::vector<char> _pk_data;        // 2592-byte public key data
 };
 

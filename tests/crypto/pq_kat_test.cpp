@@ -22,6 +22,11 @@
 // (see FIXME-ses-20261206-221006, ML-DSA signing frontier item).
 BOOST_AUTO_TEST_CASE( ml_dsa_87_kat_test )
 {
+   BOOST_CHECK_EQUAL( fc::ML_DSA_87_SECRET_KEY_SIZE, 4896u );
+   auto kp = fc::mldsa87_private_key::generate();
+   BOOST_CHECK_EQUAL( kp.data().size(), 4896u );
+   BOOST_CHECK_EQUAL( kp.data_size(), 4896u );
+
    auto kp1 = fc::mldsa87_private_key::generate();
    auto pk1 = kp1.public_key();
    auto kp_size = kp1.data().size();
