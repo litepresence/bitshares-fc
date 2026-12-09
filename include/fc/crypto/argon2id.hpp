@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include <string>
 
 namespace fc
 {
@@ -15,6 +16,22 @@ constexpr uint32_t ARGON2ID_DEFAULT_MEMORY_COST = 65536; // KiB (64 MiB)
 constexpr uint32_t ARGON2ID_DEFAULT_PARALLELISM = 1;
 constexpr size_t   ARGON2ID_DEFAULT_OUTPUT_LEN  = 32;
 constexpr size_t   ARGON2ID_MIN_MEMORY_COST_KIB = 65536; // >= 64 MiB floor
+
+// Argon2id tiers for wallet v2 and PQ key derivation.
+enum class argon2_tier
+{
+   light,  // 64 MiB, t=3, p=1 — browser and low value
+   high,   // 256 MiB, t=3, p=1 — high value and protected profile
+};
+
+// Account-bound salt prefixes per tier.
+inline const char* argon2_salt_prefix( argon2_tier tier )
+{
+   return tier == argon2_tier::light ? "BTS-PQ-LIGHT/v1/" : "BTS-PQ-HIGH/v1/";
+}
+
+// Entropy floor: 80 bits for the high tier.
+constexpr uint32_t ARGON2ID_HIGH_TIER_ENTROPY_FLOOR_BITS = 80;
 
 /**
  * Argon2id password key derivation function.
@@ -31,5 +48,31 @@ std::vector<char> argon2id_derive( const std::vector<char>& password,
                                    uint32_t                 time_cost  = ARGON2ID_DEFAULT_TIME_COST,
                                    uint32_t                 memory_kib = ARGON2ID_DEFAULT_MEMORY_COST,
                                    uint32_t                 parallelism= ARGON2ID_DEFAULT_PARALLELISM );
+
+/**
+ * Tiered Argon2id hash with account-bound salt.
+ *
+ * Builds the salt as "<prefix>/" || account_name where prefix is
+ * "BTS-PQ-LIGHT/v1/" for light tier or "BTS-PQ-HIGH/v1/" for high tier.
+ *
+ * @param password  User passphrase
+ * @param account   Account name (bound to the salt)
+ * @param tier      Light (64 MiB) or high (256 MiB)
+ * @return 32-byte derived key
+ */
+std::vector<char> argon2id_hash( const std::string& password,
+                                 const std::string& account,
+                                 argon2_tier        tier );
+
+/**
+ * Check whether a password meets the entropy floor for the given tier.
+ *
+ * High tier requires >= 80 bits of entropy. Light tier has no floor.
+ *
+ * @param password User passphrase
+ * @param bits     Required entropy bits (80 for high tier)
+ * @return true if password entropy meets the floor
+ */
+bool entropy_meets_floor( const std::string& password, uint32_t bits );
 
 } // namespace fc

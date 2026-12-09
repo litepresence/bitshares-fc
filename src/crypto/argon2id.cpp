@@ -3,6 +3,8 @@
 #include <fc/exception/exception.hpp>
 #include <cstring>
 #include <cstdlib>
+#include <algorithm>
+#include <cctype>
 
 namespace fc {
 
@@ -33,22 +35,22 @@ inline std::vector<char> openssl_argon2id_derive( const std::vector<char>& passw
 // AWS-LC libcrypt Argon2id.
 inline bool aws_lc_argon2id_available();
 inline std::vector<char> aws_lc_argon2id_derive( const std::vector<char>& password,
-                                                 const std::vector<char>& salt,
-                                                 size_t                   output_len,
-                                                 uint32_t                 time_cost,
-                                                 uint32_t                 memory_kib,
-                                                 uint32_t                 parallelism );
+                                                  const std::vector<char>& salt,
+                                                  size_t                   output_len,
+                                                  uint32_t                 time_cost,
+                                                  uint32_t                 memory_kib,
+                                                  uint32_t                 parallelism );
 #endif
 
 #if defined(FC_PQ_BACKEND_LIBOQS)
 // liboqs Argon2id.
 inline bool liboqs_argon2id_available();
 inline std::vector<char> liboqs_argon2id_derive( const std::vector<char>& password,
-                                                 const std::vector<char>& salt,
-                                                 size_t                   output_len,
-                                                 uint32_t                 time_cost,
-                                                 uint32_t                 memory_kib,
-                                                 uint32_t                 parallelism );
+                                                  const std::vector<char>& salt,
+                                                  size_t                   output_len,
+                                                  uint32_t                 time_cost,
+                                                  uint32_t                 memory_kib,
+                                                  uint32_t                 parallelism );
 #endif
 
 } // namespace detail
@@ -86,6 +88,61 @@ std::vector<char> argon2id_derive( const std::vector<char>& password,
 #else
    FC_THROW_EXCEPTION( fc::exception, "argon2id_derive: no PQ backend enabled" );
 #endif
+}
+
+std::vector<char> argon2id_hash( const std::string& password,
+                                 const std::string& account,
+                                 argon2_tier        tier )
+{
+   const char* prefix = argon2_salt_prefix( tier );
+   std::string salt_str = prefix + account;
+
+   std::vector<char> password_vec( password.begin(), password.end() );
+   std::vector<char> salt_vec( salt_str.begin(), salt_str.end() );
+
+   uint32_t memory_kib = ( tier == argon2_tier::light )
+       ? ARGON2ID_DEFAULT_MEMORY_COST      // 64 MiB
+       : 262144;                           // 256 MiB
+
+   return argon2id_derive( password_vec, salt_vec,
+                           ARGON2ID_DEFAULT_OUTPUT_LEN,
+                           ARGON2ID_DEFAULT_TIME_COST,
+                           memory_kib,
+                           ARGON2ID_DEFAULT_PARALLELISM );
+}
+
+bool entropy_meets_floor( const std::string& password, uint32_t bits )
+{
+   // Simple entropy estimate: count character classes and estimate bits.
+   // For practical purposes, we require:
+   //   - At least 8 characters
+   //   - Multiple character classes (lower, upper, digit, symbol)
+   // This is a heuristic; for production, use zxcvbn or similar.
+
+   if ( password.size() < 8 )
+      return false;
+
+   bool has_lower = false, has_upper = false, has_digit = false, has_symbol = false;
+   for ( char c : password )
+   {
+      if ( std::islower( static_cast<unsigned char>( c ) ) ) has_lower = true;
+      else if ( std::isupper( static_cast<unsigned char>( c ) ) ) has_upper = true;
+      else if ( std::isdigit( static_cast<unsigned char>( c ) ) ) has_digit = true;
+      else has_symbol = true;
+   }
+
+   int classes = (has_lower ? 1 : 0) + (has_upper ? 1 : 0) +
+                 (has_digit ? 1 : 0) + (has_symbol ? 1 : 0);
+
+   // Estimate entropy: each character class adds ~log2(class_size) bits
+   double estimated_bits = 0.0;
+   if ( has_lower ) estimated_bits += std::log2( 26.0 );
+   if ( has_upper ) estimated_bits += std::log2( 26.0 );
+   if ( has_digit ) estimated_bits += std::log2( 10.0 );
+   if ( has_symbol ) estimated_bits += std::log2( 32.0 );
+   estimated_bits *= std::min( password.size(), size_t( 16 ) );
+
+   return estimated_bits >= static_cast<double>( bits );
 }
 
 } // namespace fc

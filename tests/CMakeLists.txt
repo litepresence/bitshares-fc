@@ -42,6 +42,7 @@ add_executable( all_tests all_tests.cpp
                           crypto/rand_test.cpp
                           crypto/sha_tests.cpp
                           crypto/pq_kat_test.cpp
+                           crypto/argon2id_tier_test.cpp
                           crypto/pq_verifier_test.cpp
                           io/json_tests.cpp
                           io/stream_tests.cpp

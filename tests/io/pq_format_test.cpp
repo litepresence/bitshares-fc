@@ -16,10 +16,6 @@ BOOST_AUTO_TEST_CASE( pq_format_legacy_emits_zero_bytes )
    pq_gated<uint32_t> g;
    g.value = 42;
 
-   datastream<char*> buffer;
-   char buf[8];
-   ds.write( buffer.data(), buffer.size() );  // not used, just for sizing
-
    // Use a fixed-size buffer
    char raw_buf[8] = {0};
    datastream<char*> ds2( raw_buf, sizeof(raw_buf) );
