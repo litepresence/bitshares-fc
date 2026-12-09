@@ -17,9 +17,8 @@
 // ---------------------------------------------------------------------------
 // ML-DSA-87 KAT
 // ---------------------------------------------------------------------------
-// NOTE: OpenSSL 3.5 ML-DSA backend supports random key generation only.
-// Deterministic seed-based keygen (from_seed) requires the liboqs backend
-// (see FIXME-ses-20261206-221006, ML-DSA signing frontier item).
+// NOTE: OpenSSL 3.5 supports random and FIPS 204 seed-based key generation.
+// The ACVP seed KATs live in pq_acvp_kat_test.cpp.
 BOOST_AUTO_TEST_CASE( ml_dsa_87_kat_test )
 {
    BOOST_CHECK_EQUAL( fc::ML_DSA_87_SECRET_KEY_SIZE, 4896u );

@@ -50,9 +50,9 @@ class mldsa87_public_key
 /**
  * ML-DSA-87 private key (signing key).
  *
- * Secret key data is 4896 bytes per FIPS 204. Hedged signing is used: the
- * signing nonce is derived as SHA-384( secret_key || message || OS nonce )
- * before delegating to the backend-native lattice sign.
+ * Secret key data is 4896 bytes per FIPS 204. The OpenSSL provider applies
+ * FIPS 204 hedged signing with its internal DRBG. Caller-supplied entropy is
+ * reserved by the API but cannot be injected through EVP.
  */
 class mldsa87_private_key
 {
@@ -77,7 +77,8 @@ class mldsa87_private_key
       std::vector<char> _pk_data;        // 2592-byte public key data
 };
 
-// Hedged signing per FIPS 204: randomness = hash(secret || message || nonce_entropy).
+// Hedged signing per FIPS 204. The OpenSSL backend uses its provider DRBG;
+// extra_entropy is reserved and currently ignored.
 std::vector<char> mldsa87_sign_hedged( const mldsa87_private_key& sk,
                                        const std::vector<char>&   message,
                                        const std::vector<char>&   extra_entropy );

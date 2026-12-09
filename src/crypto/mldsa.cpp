@@ -1,16 +1,15 @@
 #include <fc/crypto/mldsa.hpp>
-#include <fc/crypto/sha256.hpp>   // SHA-384 via openssl fallback; backend-native preferred
-#include <fc/crypto/hmac.hpp>
 #include <fc/fwd_impl.hpp>
 #include <fc/exception/exception.hpp>
 #include <fc/string.hpp>
 #include <fc/log/logger.hpp>
-#include <openssl/sha.h>
 #include <openssl/evp.h>
-#include <openssl/rand.h>
+#include <openssl/core_names.h>
+#include <openssl/params.h>
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
+#include <memory>
 
 namespace fc {
 
@@ -40,36 +39,78 @@ inline bool openssl_mldsa87_available()
    return true;
 }
 
+inline void openssl_mldsa87_export_private( EVP_PKEY* pkey, std::vector<char>& out )
+{
+   size_t sk_len = 0;
+   if ( EVP_PKEY_get_raw_private_key( pkey, nullptr, &sk_len ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_mldsa87: cannot size private key" );
+   out.resize( sk_len );
+   if ( EVP_PKEY_get_raw_private_key( pkey, reinterpret_cast<unsigned char*>( out.data() ), &sk_len ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_mldsa87: cannot export private key" );
+   out.resize( sk_len );
+}
+
+inline std::vector<char> openssl_mldsa87_export_public( EVP_PKEY* pkey )
+{
+   size_t pk_len = 0;
+   if ( EVP_PKEY_get_raw_public_key( pkey, nullptr, &pk_len ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_mldsa87: cannot size public key" );
+   std::vector<char> pk( pk_len );
+   if ( EVP_PKEY_get_raw_public_key( pkey, reinterpret_cast<unsigned char*>( pk.data() ), &pk_len ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_mldsa87: cannot export public key" );
+   pk.resize( pk_len );
+   return pk;
+}
+
+inline std::vector<char> openssl_mldsa87_keypair_impl( const unsigned char* seed,
+                                                       size_t               seed_len,
+                                                       std::vector<char>&   sk_out )
+{
+   std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
+      EVP_PKEY_CTX_new_from_name( nullptr, "ML-DSA-87", nullptr ), EVP_PKEY_CTX_free );
+   if ( !ctx )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_mldsa87_keypair: cannot create ML-DSA-87 context" );
+   if ( EVP_PKEY_keygen_init( ctx.get() ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_mldsa87_keypair: keygen_init failed" );
+
+   if ( seed != nullptr )
+   {
+      OSSL_PARAM params[] = {
+         OSSL_PARAM_construct_octet_string( OSSL_PKEY_PARAM_ML_DSA_SEED,
+                                            const_cast<unsigned char*>( seed ), seed_len ),
+         OSSL_PARAM_construct_end()
+      };
+      if ( EVP_PKEY_CTX_set_params( ctx.get(), params ) != 1 )
+         FC_THROW_EXCEPTION( fc::exception, "openssl_mldsa87_keypair: cannot set seed" );
+   }
+
+   EVP_PKEY* raw = nullptr;
+   if ( EVP_PKEY_generate( ctx.get(), &raw ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "openssl_mldsa87_keypair: keygen failed" );
+   std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey( raw, EVP_PKEY_free );
+
+   std::vector<char> pk = openssl_mldsa87_export_public( pkey.get() );
+   openssl_mldsa87_export_private( pkey.get(), sk_out );
+   return pk;
+}
+
 inline std::vector<char> openssl_mldsa87_keypair_pk( std::vector<char>& sk_out )
 {
-   EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name( nullptr, "ML-DSA-87", nullptr );
-   if ( !ctx )
-      FC_THROW_EXCEPTION( fc::exception, "openssl_mldsa87_keypair_pk: cannot create ML-DSA-87 context" );
-   if ( EVP_PKEY_keygen_init( ctx ) != 1 )
-      FC_THROW_EXCEPTION( fc::exception, "openssl_mldsa87_keypair_pk: keygen_init failed" );
-   EVP_PKEY* pkey = nullptr;
-   if ( EVP_PKEY_keygen( ctx, &pkey ) != 1 )
-      FC_THROW_EXCEPTION( fc::exception, "openssl_mldsa87_keypair_pk: keygen failed" );
-   EVP_PKEY_CTX_free( ctx );
+   return openssl_mldsa87_keypair_impl( nullptr, 0, sk_out );
+}
 
-   size_t sk_len = 0;
-   EVP_PKEY_get_raw_private_key( pkey, nullptr, &sk_len );
-   sk_out.resize( sk_len );
-   EVP_PKEY_get_raw_private_key( pkey, reinterpret_cast<unsigned char*>( sk_out.data() ), &sk_len );
-
-   size_t pk_len = 0;
-   EVP_PKEY_get_raw_public_key( pkey, nullptr, &pk_len );
-   std::vector<char> pk( pk_len );
-   EVP_PKEY_get_raw_public_key( pkey, reinterpret_cast<unsigned char*>( pk.data() ), &pk_len );
-
-   EVP_PKEY_free( pkey );
-   return pk;
+inline std::vector<char> openssl_mldsa87_keypair_from_seed( const unsigned char* seed,
+                                                            size_t               seed_len,
+                                                            std::vector<char>&   sk_out )
+{
+   return openssl_mldsa87_keypair_impl( seed, seed_len, sk_out );
 }
 
 inline std::vector<char> openssl_mldsa87_sign( const std::vector<char>& sk,
                                                 const std::vector<char>& msg,
                                                 const std::vector<char>& entropy )
 {
+   (void)entropy;
    EVP_PKEY* pkey = EVP_PKEY_new_raw_private_key( EVP_PKEY_ML_DSA_87, nullptr,
                                                    reinterpret_cast<const unsigned char*>( sk.data() ), sk.size() );
    if ( !pkey )
@@ -229,11 +270,15 @@ mldsa87_private_key mldsa87_private_key::generate()
 
 mldsa87_private_key mldsa87_private_key::from_seed( const std::array<unsigned char, 32>& seed )
 {
-   // OpenSSL 3.5 ML-DSA does not support deterministic key generation from a
-   // seed. The FIPS 204 seed->key derivation requires liboqs or a custom
-   // implementation (frontier work, see FIXME-ses-20261206-221006).
+   (void)seed;
+   mldsa87_private_key sk;
+#if defined(FC_PQ_BACKEND_OPENSSL)
+   sk._pk_data = detail::openssl_mldsa87_keypair_from_seed( seed.data(), seed.size(), sk._data );
+#else
    FC_THROW_EXCEPTION( fc::exception,
-                       "mldsa87_private_key::from_seed: deterministic seed-based keygen not supported by OpenSSL backend; use liboqs backend" );
+                       "mldsa87_private_key::from_seed: seed-based keygen is implemented only for the OpenSSL backend" );
+#endif
+   return sk;
 }
 
 const std::vector<char>& mldsa87_private_key::data() const
@@ -248,30 +293,15 @@ mldsa87_public_key mldsa87_private_key::public_key() const
 
 std::vector<char> mldsa87_private_key::sign( const std::vector<char>& message ) const
 {
-   // Hedged entropy: SHA-384( secret_key || message || OS_random_nonce ).
-   // Use OpenSSL RAND_bytes (FIPS-approved DRBG) instead of std::rand() which
-   // is not a cryptographic RNG.
-   std::vector<char> os_nonce( 32 );
-   if ( RAND_bytes( reinterpret_cast<unsigned char*>( os_nonce.data() ),
-                    static_cast<int>( os_nonce.size() ) ) != 1 )
-      FC_THROW_EXCEPTION( fc::exception,
-                          "mldsa87_private_key::sign: RAND_bytes failed" );
-
-   SHA512_CTX ctx;
-   SHA384_Init( &ctx );
-   SHA384_Update( &ctx, _data.data(), _data.size() );
-   SHA384_Update( &ctx, message.data(), message.size() );
-   SHA384_Update( &ctx, os_nonce.data(), os_nonce.size() );
-   unsigned char digest[ SHA384_DIGEST_LENGTH ];
-   SHA384_Final( digest, &ctx );
-   std::vector<char> entropy( digest, digest + SHA384_DIGEST_LENGTH );
-
+   // OpenSSL's ML-DSA provider applies FIPS 204 hedged signing with its
+   // internal DRBG. The provider does not expose a way to inject caller
+   // entropy, so the detail call keeps the parameter unused.
 #if defined(FC_PQ_BACKEND_OPENSSL)
-   return detail::openssl_mldsa87_sign( _data, message, entropy );
+   return detail::openssl_mldsa87_sign( _data, message, {} );
 #elif defined(FC_PQ_BACKEND_AWSLC)
-   return detail::aws_lc_mldsa87_sign( _data, message, entropy );
+   return detail::aws_lc_mldsa87_sign( _data, message, {} );
 #elif defined(FC_PQ_BACKEND_LIBOQS)
-   return detail::liboqs_mldsa87_sign( _data, message, entropy );
+   return detail::liboqs_mldsa87_sign( _data, message, {} );
 #else
    FC_THROW_EXCEPTION( fc::exception, "mldsa87_private_key::sign: no PQ backend enabled" );
 #endif
@@ -317,6 +347,7 @@ std::vector<char> mldsa87_sign_hedged( const mldsa87_private_key& sk,
                                        const std::vector<char>&   message,
                                        const std::vector<char>&   extra_entropy )
 {
+   (void)extra_entropy;
    return sk.sign( message ); // sign() already builds hedged entropy internally
 }
 
