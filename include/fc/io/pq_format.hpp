@@ -45,7 +45,7 @@ struct pq_gated
 };
 
 // pack/unpack/pack_size for pq_gated<T>
-template<typename Stream>
+template<typename Stream, typename T>
 inline void pack( Stream& s, const pq_gated<T>& g, uint32_t _max_depth = FC_PACK_MAX_DEPTH )
 {
    FC_ASSERT( _max_depth > 0 );
@@ -54,7 +54,7 @@ inline void pack( Stream& s, const pq_gated<T>& g, uint32_t _max_depth = FC_PACK
    // legacy: emit zero bytes
 }
 
-template<typename Stream>
+template<typename Stream, typename T>
 inline void unpack( Stream& s, pq_gated<T>& g, uint32_t _max_depth = FC_PACK_MAX_DEPTH )
 {
    FC_ASSERT( _max_depth > 0 );
@@ -72,3 +72,26 @@ inline size_t pack_size( const pq_gated<T>& g )
 }
 
 }} // namespace fc::raw
+
+// get_typename for pq_gated<T> (needed by restriction_predicate.hxx)
+namespace fc {
+   template<typename T>
+   struct get_typename< raw::pq_gated<T> > {
+      static const char* name() { return "pq_gated"; }
+   };
+
+   // reflector for pq_gated<T> - delegates to T's reflector
+   template<typename T>
+   struct reflector< raw::pq_gated<T> > {
+      typedef raw::pq_gated<T> type;
+      typedef std::true_type  is_defined;
+      enum  member_count_enum { local_member_count = 1, total_member_count = 1 };
+
+      template<typename Visitor>
+      static void visit( const Visitor& v )
+      {
+         typedef decltype(type::value) member_type;
+         v.template operator()< member_type, type, &type::value >( "value" );
+      }
+   };
+}
