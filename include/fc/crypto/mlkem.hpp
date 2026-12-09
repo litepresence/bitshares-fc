@@ -63,7 +63,7 @@ class mlkem_decapsulation_key
       mlkem_decapsulation_key();
       static mlkem_decapsulation_key generate();                                                // from OS entropy
       static mlkem_decapsulation_key from_seed( const std::array<unsigned char, 64>& seed );  // deterministic
-      static mlkem_decapsulation_key from_data( const std::vector<char>& dk );                 // 3168-byte dk
+      static mlkem_decapsulation_key from_data( const std::vector<char>& dk );                 // 3168-byte dk, FIPS 203 layout: dkPKE||ek||H(ek)||z
 
       const std::vector<char>& data() const;            // 3168 bytes
       size_t                   data_size() const { return ML_KEM_1024_DECAP_KEY_SIZE; }

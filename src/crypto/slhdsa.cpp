@@ -32,9 +32,8 @@ inline bool openssl_slhdsa_available( slhdsa_variant v )
 inline std::vector<char> openssl_slhdsa_sign( slhdsa_variant v,
                                                const std::vector<char>& sk,
                                                const std::vector<char>& msg,
-                                               size_t& context_slot )
+                                               [[maybe_unused]] size_t& context_slot )
 {
-   (void)context_slot;
 
    std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey(
       EVP_PKEY_new_raw_private_key_ex( nullptr, openssl_slhdsa_name( v ), nullptr,

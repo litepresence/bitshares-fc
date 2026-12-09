@@ -82,10 +82,11 @@ class slhdsa_private_key
       std::vector<char> _data;
 };
 
-// Sign a message. context_slot is reserved for API compatibility and is not used.
+// Sign a message. context_slot is reserved for API compatibility and is not used
+// (SLH-DSA is stateless).
 std::vector<char> slhdsa_sign( const slhdsa_private_key& sk,
                                const std::vector<char>&  message,
-                               size_t&                   context_slot );
+                               [[maybe_unused]] size_t&  context_slot );
 
 bool slhdsa_verify( const slhdsa_public_key& pk,
                     const std::vector<char>& message,

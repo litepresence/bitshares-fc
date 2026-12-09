@@ -277,7 +277,9 @@ mlkem_decapsulation_key mlkem_decapsulation_key::from_data( const std::vector<ch
 
    mlkem_decapsulation_key out;
    out._data = dk;
-   // FIPS 203 decapsulation key layout: dkPKE || ek || H(ek) || z.
+   // FIPS 203 Section 7.2 decapsulation key layout: dkPKE(1536) || ek(1568) || H(ek)(32) || z(32).
+   // Total 3168 bytes. ek extracted at offset 1536 (3168 - 1568 - 64).
+   // ASSUMPTION: imported dk follows this exact layout. Other encodings (e.g. OQS) differ.
    const size_t ek_offset = ML_KEM_1024_DECAP_KEY_SIZE - ML_KEM_1024_ENCAP_KEY_SIZE - 64;
    out._ek.assign( dk.begin() + ek_offset, dk.begin() + ek_offset + ML_KEM_1024_ENCAP_KEY_SIZE );
    return out;
