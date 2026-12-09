@@ -182,6 +182,7 @@ set( fc_sources
      src/crypto/aes_gcm.cpp
      src/crypto/argon2id.cpp
      src/crypto/pq_types.cpp
+     src/crypto/pq_verifier.cpp
      src/io/pq_format.cpp
      src/network/tcp_socket.cpp
      src/network/udp_socket.cpp
