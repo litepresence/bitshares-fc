@@ -44,6 +44,10 @@ namespace fc { namespace raw {
          {
             fc::raw::pack( s, v, max_depth );
          }
+         virtual void handle( const blob& v )const
+         {
+            fc::raw::pack( s, v.data, max_depth );
+         }
 
          Stream& s;
          const uint32_t max_depth;
@@ -113,6 +117,13 @@ namespace fc { namespace raw {
          {
             variant_object val;
             raw::unpack( s, val, _max_depth );
+            v = std::move(val);
+            return;
+         }
+         case variant::blob_type:
+         {
+            blob val;
+            raw::unpack( s, val.data, _max_depth );
             v = std::move(val);
             return;
          }
