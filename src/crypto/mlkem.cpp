@@ -21,6 +21,56 @@ namespace fc {
 
 namespace detail {
 
+// SHA-384 checksum (truncated to 4 bytes) for BTSMLD/BTSKEM base58 encoding
+inline void sha384_checksum( const unsigned char* data, size_t len, unsigned char* out )
+{
+    unsigned char hash[48];
+    SHA384( data, len, hash );
+    memcpy( out, hash, 4 ); // Truncate to 4 bytes (32 bits)
+}
+
+inline std::string encode_base58_with_prefix_checksum(
+    const char* prefix, const unsigned char* data, size_t data_len )
+{
+    size_t prefix_len = strlen( prefix );
+    size_t checksum_size = 4;
+    size_t total_size = prefix_len + data_len + checksum_size;
+    
+    std::vector<unsigned char> buffer( total_size );
+    memcpy( buffer.data(), prefix, prefix_len );
+    memcpy( buffer.data() + prefix_len, data, data_len );
+    sha384_checksum( buffer.data(), prefix_len + data_len, buffer.data() + prefix_len + data_len );
+    
+    return fc::to_base58( (const char*)buffer.data(), buffer.size() );
+}
+
+inline bool decode_base58_with_prefix_checksum(
+    const char* prefix, const std::string& encoded,
+    std::vector<unsigned char>& out_data, size_t expected_data_len )
+{
+    std::vector<char> decoded = fc::from_base58( encoded );
+    
+    size_t prefix_len = strlen( prefix );
+    size_t checksum_size = 4;
+    size_t expected_total = prefix_len + expected_data_len + checksum_size;
+    
+    if ( decoded.size() != expected_total )
+        return false;
+    
+    if ( memcmp( decoded.data(), prefix, prefix_len ) != 0 )
+        return false;
+    
+    unsigned char expected_checksum[4];
+    sha384_checksum( (const unsigned char*)decoded.data(), prefix_len + expected_data_len, expected_checksum );
+    if ( memcmp( decoded.data() + prefix_len + expected_data_len, expected_checksum, 4 ) != 0 )
+        return false;
+    
+    out_data.assign(
+        (const unsigned char*)decoded.data() + prefix_len,
+        (const unsigned char*)decoded.data() + prefix_len + expected_data_len );
+    return true;
+}
+
 #if defined(FC_PQ_BACKEND_OPENSSL)
 inline bool openssl_mlkem1024_available()
 {
@@ -164,13 +214,55 @@ inline std::array<unsigned char,32> aws_lc_mlkem1024_decaps(
 #endif
 
 #if defined(FC_PQ_BACKEND_LIBOQS)
-// liboqs OQS_KEM_mlkem_1024.
-inline bool liboqs_mlkem1024_available();
-inline std::pair<std::vector<char>, std::vector<char>> liboqs_mlkem1024_keypair();
+// liboqs OQS_KEM_ml_kem_1024.
+// Must wrap in extern "C" to prevent C++ name mangling inside fc::detail namespace
+extern "C" {
+#include <oqs/kem_ml_kem.h>
+}
+
+inline bool liboqs_mlkem1024_available()
+{
+   return OQS_KEM_ml_kem_1024_new() != nullptr;
+}
+
+inline std::pair<std::vector<char>, std::vector<char>> liboqs_mlkem1024_keypair()
+{
+   std::vector<char> ek( OQS_KEM_ml_kem_1024_length_public_key );
+   std::vector<char> dk( OQS_KEM_ml_kem_1024_length_secret_key );
+   OQS_STATUS rc = OQS_KEM_ml_kem_1024_keypair(
+       reinterpret_cast<uint8_t*>( ek.data() ),
+       reinterpret_cast<uint8_t*>( dk.data() ) );
+   if ( rc != OQS_SUCCESS )
+      FC_THROW_EXCEPTION( fc::exception, "liboqs ML-KEM-1024 keypair generation failed" );
+   return { ek, dk };
+}
+
 inline std::pair<std::vector<char>, std::array<unsigned char,32>> liboqs_mlkem1024_encaps(
-   const std::vector<char>& ek );
+   const std::vector<char>& ek )
+{
+   std::vector<char> ct( OQS_KEM_ml_kem_1024_length_ciphertext );
+   std::array<unsigned char, 32> ss;
+   OQS_STATUS rc = OQS_KEM_ml_kem_1024_encaps(
+       reinterpret_cast<uint8_t*>( ct.data() ),
+       ss.data(),
+       reinterpret_cast<const uint8_t*>( ek.data() ) );
+   if ( rc != OQS_SUCCESS )
+      FC_THROW_EXCEPTION( fc::exception, "liboqs ML-KEM-1024 encapsulation failed" );
+   return { ct, ss };
+}
+
 inline std::array<unsigned char,32> liboqs_mlkem1024_decaps(
-   const std::vector<char>& dk, const std::vector<char>& ct );
+   const std::vector<char>& dk, const std::vector<char>& ct )
+{
+   std::array<unsigned char, 32> ss;
+   OQS_STATUS rc = OQS_KEM_ml_kem_1024_decaps(
+       ss.data(),
+       reinterpret_cast<const uint8_t*>( ct.data() ),
+       reinterpret_cast<const uint8_t*>( dk.data() ) );
+   if ( rc != OQS_SUCCESS )
+      FC_THROW_EXCEPTION( fc::exception, "liboqs ML-KEM-1024 decapsulation failed" );
+   return ss;
+}
 #endif
 
 } // namespace detail
@@ -206,16 +298,21 @@ const std::vector<char>& mlkem_encapsulation_key::data() const
 
 std::string mlkem_encapsulation_key::to_base58() const
 {
-   return fc::to_base58( _data );
+   return detail::encode_base58_with_prefix_checksum(
+       ML_KEM_1024_BASE58_PREFIX,
+       (const unsigned char*)_data.data(), _data.size() );
 }
 
 mlkem_encapsulation_key mlkem_encapsulation_key::from_base58( const std::string& s )
 {
-   std::vector<char> data = fc::from_base58( s );
-   if ( data.size() != ML_KEM_1024_ENCAP_KEY_SIZE )
+   std::vector<unsigned char> data;
+   if ( !detail::decode_base58_with_prefix_checksum(
+           ML_KEM_1024_BASE58_PREFIX, s, data, ML_KEM_1024_ENCAP_KEY_SIZE ) )
+   {
       FC_THROW_EXCEPTION( fc::exception,
-                          "mlkem_encapsulation_key::from_base58: size mismatch" );
-   return mlkem_encapsulation_key( data );
+                          "mlkem_encapsulation_key::from_base58: invalid prefix, checksum, or size" );
+   }
+   return mlkem_encapsulation_key( std::vector<char>( data.begin(), data.end() ) );
 }
 
 // ---------------------------------------------------------------------------
@@ -271,15 +368,21 @@ mlkem_decapsulation_key mlkem_decapsulation_key::from_seed( const std::array<uns
 
 mlkem_decapsulation_key mlkem_decapsulation_key::from_data( const std::vector<char>& dk )
 {
-   if ( dk.size() != ML_KEM_1024_DECAP_KEY_SIZE )
-      FC_THROW_EXCEPTION( fc::exception,
-                          "mlkem_decapsulation_key::from_data: size mismatch" );
+   // FIPS 203, Section 7.2: the ML-KEM-1024 decapsulation key is the concatenation
+   // dk = dkPKE || ek || H(ek) || z with fixed component sizes:
+   //   dkPKE = 1536 bytes  (ML-KEM PKE decapsulation key)
+   //   ek    = 1568 bytes  (ML-KEM encapsulation / public key)
+   //   H(ek) = 32 bytes    (SHA3-256 digest of the encapsulation key)
+   //   z     = 32 bytes    (implicit-rejection value)
+   // Total = 1536 + 1568 + 32 + 32 = 3168 bytes.
+   // ek begins at byte offset 1536; the trailing 64 bytes are H(ek) || z.
+   // This routine assumes the imported dk follows exactly this FIPS 203 layout.
+   // Other encodings (e.g. libOQS) are not supported here.
+   FC_ASSERT( dk.size() == ML_KEM_1024_DECAP_KEY_SIZE,
+              "mlkem_decapsulation_key::from_data: expected 3168-byte FIPS 203 decapsulation key" );
 
    mlkem_decapsulation_key out;
    out._data = dk;
-   // FIPS 203 Section 7.2 decapsulation key layout: dkPKE(1536) || ek(1568) || H(ek)(32) || z(32).
-   // Total 3168 bytes. ek extracted at offset 1536 (3168 - 1568 - 64).
-   // ASSUMPTION: imported dk follows this exact layout. Other encodings (e.g. OQS) differ.
    const size_t ek_offset = ML_KEM_1024_DECAP_KEY_SIZE - ML_KEM_1024_ENCAP_KEY_SIZE - 64;
    out._ek.assign( dk.begin() + ek_offset, dk.begin() + ek_offset + ML_KEM_1024_ENCAP_KEY_SIZE );
    return out;
