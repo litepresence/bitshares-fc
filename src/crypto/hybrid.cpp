@@ -32,6 +32,8 @@ std::vector<char> hybrid_sp800_56c_combine(
    const std::vector<char>& classical_secret,
    const std::vector<char>& pq_secret,
    const std::vector<char>& context,
+   const std::vector<char>& party_u_info,
+   const std::vector<char>& party_v_info,
    size_t                   output_len )
 {
    if ( output_len > 48 )
@@ -44,7 +46,26 @@ std::vector<char> hybrid_sp800_56c_combine(
    ikm.insert( ikm.end(), classical_secret.begin(), classical_secret.end() );
    ikm.insert( ikm.end(), pq_secret.begin(), pq_secret.end() );
 
-   return detail::hkdf_sha384_derive( ikm, /*salt=*/{}, context, output_len );
+   // Per Spec §5.2 S-5 and SP 800-56C, bind public keys/ciphertexts into
+   // the HKDF info by hashing context || party_u_info || party_v_info.
+   EVP_MD_CTX* md = EVP_MD_CTX_new();
+   if( !md )
+      FC_THROW_EXCEPTION( fc::exception, "hybrid_sp800_56c_combine: cannot create context digest" );
+   unsigned char info_digest[48];
+   unsigned int info_len = 0;
+   bool ok = EVP_DigestInit_ex( md, EVP_sha384(), nullptr ) == 1;
+   ok = ok && EVP_DigestUpdate( md, context.data(), context.size() ) == 1;
+   ok = ok && EVP_DigestUpdate( md, party_u_info.data(), party_u_info.size() ) == 1;
+   ok = ok && EVP_DigestUpdate( md, party_v_info.data(), party_v_info.size() ) == 1;
+   ok = ok && EVP_DigestFinal_ex( md, info_digest, &info_len ) == 1;
+   EVP_MD_CTX_free( md );
+   if( !ok || info_len != sizeof(info_digest) )
+      FC_THROW_EXCEPTION( fc::exception, "hybrid_sp800_56c_combine: info digest failed" );
+
+   std::vector<char> info( reinterpret_cast<char*>( info_digest ),
+                           reinterpret_cast<char*>( info_digest ) + info_len );
+
+   return detail::hkdf_sha384_derive( ikm, /*salt=*/{}, info, output_len );
 }
 
 std::vector<char> derive_memo_shared_secret(
@@ -68,6 +89,8 @@ std::vector<char> derive_memo_shared_secret(
    return hybrid_sp800_56c_combine( ss_classical,
                                     std::vector<char>( ss_pq.begin(), ss_pq.end() ),
                                     context,
+                                    {}, // party_u_info - bound via context in caller
+                                    {}, // party_v_info - bound via context in caller
                                     32 ); // AES-256-GCM key length
 }
 
@@ -173,4 +196,50 @@ std::vector<char> hkdf_sha384_derive(
 }
 
 } // namespace detail
+
+//------------------------------------------------------------------------------
+// P2P Bidirectional KEM Key Derivation
+//------------------------------------------------------------------------------
+std::vector<char> derive_p2p_session_key(
+   const std::vector<char>& classical_secret,
+   const std::vector<char>& ss_i2r,
+   const std::vector<char>& ss_r2i,
+   const std::vector<char>& initiator_pub_key,
+   const std::vector<char>& responder_pub_key,
+   const std::vector<char>& transcript_hash )
+{
+   // Order the two PQ shared secrets canonically by peer public key bytes,
+   // not by shared secret values. This ensures both peers derive the same
+   // session key regardless of role or ephemeral shared secret values.
+   std::vector<char> ss_first, ss_second;
+   if ( initiator_pub_key <= responder_pub_key )
+   {
+      ss_first = ss_i2r;
+      ss_second = ss_r2i;
+   }
+   else
+   {
+      ss_first = ss_r2i;
+      ss_second = ss_i2r;
+   }
+
+   // IKM = classical_secret || ss_first || ss_second (concatenated per SP 800-56C)
+   std::vector<char> ikm;
+   ikm.reserve( classical_secret.size() + ss_first.size() + ss_second.size() );
+   ikm.insert( ikm.end(), classical_secret.begin(), classical_secret.end() );
+   ikm.insert( ikm.end(), ss_first.begin(), ss_first.end() );
+   ikm.insert( ikm.end(), ss_second.begin(), ss_second.end() );
+
+   // Domain separation info string (bind public keys per Spec §5.2 S-5)
+   const char info_str[] = "BTS-PQ-P2P/v1";
+   std::vector<char> info;
+   info.reserve( sizeof(info_str) - 1 + initiator_pub_key.size() + responder_pub_key.size() );
+   info.insert( info.end(), info_str, info_str + sizeof(info_str) - 1 );
+   info.insert( info.end(), initiator_pub_key.begin(), initiator_pub_key.end() );
+   info.insert( info.end(), responder_pub_key.begin(), responder_pub_key.end() );
+
+   // Use HKDF-SHA-384 with transcript hash as salt
+   return detail::hkdf_sha384_derive( ikm, transcript_hash, info, 32 );
+}
+
 } // namespace fc

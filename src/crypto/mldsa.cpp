@@ -1,4 +1,5 @@
 #include <fc/crypto/mldsa.hpp>
+#include <fc/crypto/sha256.hpp>
 #include <fc/fwd_impl.hpp>
 #include <fc/exception/exception.hpp>
 #include <fc/string.hpp>
@@ -6,6 +7,7 @@
 #include <openssl/evp.h>
 #include <openssl/core_names.h>
 #include <openssl/params.h>
+#include <openssl/sha.h>
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
@@ -22,10 +24,68 @@ namespace fc {
 #endif
 
 // ---------------------------------------------------------------------------
-// ML-DSA-87 backend operations
+// Base58 encoding helpers with SHA-384-truncated checksum (BTS-PQ-1)
 // ---------------------------------------------------------------------------
 
 namespace detail {
+
+// SHA-384 checksum (truncated to 4 bytes) for BTSMLD/BTSKEM base58 encoding
+inline void sha384_checksum( const unsigned char* data, size_t len, unsigned char* out )
+{
+    unsigned char hash[48];
+    SHA384( data, len, hash );
+    memcpy( out, hash, 4 ); // Truncate to 4 bytes (32 bits)
+}
+
+inline std::string encode_base58_with_prefix_checksum(
+    const char* prefix, const unsigned char* data, size_t data_len )
+{
+    // Calculate required buffer size
+    size_t prefix_len = strlen( prefix );
+    size_t checksum_size = 4;
+    size_t total_size = prefix_len + data_len + checksum_size;
+    
+    std::vector<unsigned char> buffer( total_size );
+    memcpy( buffer.data(), prefix, prefix_len );
+    memcpy( buffer.data() + prefix_len, data, data_len );
+    sha384_checksum( buffer.data(), prefix_len + data_len, buffer.data() + prefix_len + data_len );
+    
+    return fc::to_base58( (const char*)buffer.data(), buffer.size() );
+}
+
+inline bool decode_base58_with_prefix_checksum(
+    const char* prefix, const std::string& encoded,
+    std::vector<unsigned char>& out_data, size_t expected_data_len )
+{
+    std::vector<char> decoded = fc::from_base58( encoded );
+    
+    size_t prefix_len = strlen( prefix );
+    size_t checksum_size = 4;
+    size_t expected_total = prefix_len + expected_data_len + checksum_size;
+    
+    if ( decoded.size() != expected_total )
+        return false;
+    
+    // Verify prefix
+    if ( memcmp( decoded.data(), prefix, prefix_len ) != 0 )
+        return false;
+    
+    // Verify checksum
+    unsigned char expected_checksum[4];
+    sha384_checksum( (const unsigned char*)decoded.data(), prefix_len + expected_data_len, expected_checksum );
+    if ( memcmp( decoded.data() + prefix_len + expected_data_len, expected_checksum, 4 ) != 0 )
+        return false;
+    
+    // Extract data
+    out_data.assign(
+        (const unsigned char*)decoded.data() + prefix_len,
+        (const unsigned char*)decoded.data() + prefix_len + expected_data_len );
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// ML-DSA-87 backend operations
+// ---------------------------------------------------------------------------
 
 #if defined(FC_PQ_BACKEND_OPENSSL)
 // OpenSSL 3.5 PQ provider path. Requires OpenSSL built with ML-DSA support;
@@ -178,27 +238,205 @@ inline bool openssl_mldsa87_verify( const std::vector<char>& pk,
 #endif
 
 #if defined(FC_PQ_BACKEND_AWSLC)
-// AWS-LC native ML-DSA-87 via EVP_PKEY.
-inline bool aws_lc_mldsa87_available();
-inline std::vector<char> aws_lc_mldsa87_keypair_pk( std::vector<char>& sk_out );
+// AWS-LC native ML-DSA-87 via EVP_PKEY (API-compatible with OpenSSL).
+inline bool aws_lc_mldsa87_available()
+{
+    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name( nullptr, "ML-DSA-87", nullptr );
+    if ( !ctx )
+       return false;
+    EVP_PKEY_CTX_free( ctx );
+    return true;
+}
+
+inline void aws_lc_mldsa87_export_private( EVP_PKEY* pkey, std::vector<char>& out )
+{
+    size_t sk_len = 0;
+    if ( EVP_PKEY_get_raw_private_key( pkey, nullptr, &sk_len ) != 1 )
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87: cannot size private key" );
+    out.resize( sk_len );
+    if ( EVP_PKEY_get_raw_private_key( pkey, reinterpret_cast<unsigned char*>( out.data() ), &sk_len ) != 1 )
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87: cannot export private key" );
+    out.resize( sk_len );
+}
+
+inline std::vector<char> aws_lc_mldsa87_export_public( EVP_PKEY* pkey )
+{
+    size_t pk_len = 0;
+    if ( EVP_PKEY_get_raw_public_key( pkey, nullptr, &pk_len ) != 1 )
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87: cannot size public key" );
+    std::vector<char> pk( pk_len );
+    if ( EVP_PKEY_get_raw_public_key( pkey, reinterpret_cast<unsigned char*>( pk.data() ), &pk_len ) != 1 )
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87: cannot export public key" );
+    pk.resize( pk_len );
+    return pk;
+}
+
+inline std::vector<char> aws_lc_mldsa87_keypair_impl( const unsigned char* seed,
+                                                      size_t               seed_len,
+                                                      std::vector<char>&   sk_out )
+{
+    std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
+       EVP_PKEY_CTX_new_from_name( nullptr, "ML-DSA-87", nullptr ), EVP_PKEY_CTX_free );
+    if ( !ctx )
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_keypair: cannot create ML-DSA-87 context" );
+    if ( EVP_PKEY_keygen_init( ctx.get() ) != 1 )
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_keypair: keygen_init failed" );
+
+    if ( seed != nullptr )
+    {
+       OSSL_PARAM params[] = {
+          OSSL_PARAM_construct_octet_string( OSSL_PKEY_PARAM_ML_DSA_SEED,
+                                             const_cast<unsigned char*>( seed ), seed_len ),
+          OSSL_PARAM_construct_end()
+       };
+       if ( EVP_PKEY_CTX_set_params( ctx.get(), params ) != 1 )
+          FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_keypair: cannot set seed" );
+    }
+
+    EVP_PKEY* raw = nullptr;
+    if ( EVP_PKEY_generate( ctx.get(), &raw ) != 1 )
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_keypair: keygen failed" );
+    std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey( raw, EVP_PKEY_free );
+
+    std::vector<char> pk = aws_lc_mldsa87_export_public( pkey.get() );
+    aws_lc_mldsa87_export_private( pkey.get(), sk_out );
+    return pk;
+}
+
+inline std::vector<char> aws_lc_mldsa87_keypair_pk( std::vector<char>& sk_out )
+{
+    return aws_lc_mldsa87_keypair_impl( nullptr, 0, sk_out );
+}
+
+inline std::vector<char> aws_lc_mldsa87_keypair_from_seed( const unsigned char* seed,
+                                                          size_t               seed_len,
+                                                          std::vector<char>&   sk_out )
+{
+    return aws_lc_mldsa87_keypair_impl( seed, seed_len, sk_out );
+}
+
 inline std::vector<char> aws_lc_mldsa87_sign( const std::vector<char>& sk,
-                                               const std::vector<char>& msg,
-                                               const std::vector<char>& entropy );
-inline bool              aws_lc_mldsa87_verify( const std::vector<char>& pk,
-                                                  const std::vector<char>& msg,
-                                                  const std::vector<char>& sig );
+                                              const std::vector<char>& msg,
+                                              const std::vector<char>& entropy )
+{
+    (void)entropy;
+    EVP_PKEY* pkey = EVP_PKEY_new_raw_private_key( EVP_PKEY_ML_DSA_87, nullptr,
+                                                    reinterpret_cast<const unsigned char*>( sk.data() ), sk.size() );
+    if ( !pkey )
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_sign: cannot load private key" );
+    EVP_MD_CTX* dctx = EVP_MD_CTX_new();
+    if ( !dctx )
+    {
+       EVP_PKEY_free( pkey );
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_sign: cannot create digest context" );
+    }
+    if ( EVP_DigestSignInit( dctx, nullptr, nullptr, nullptr, pkey ) != 1 )
+    {
+       EVP_MD_CTX_free( dctx );
+       EVP_PKEY_free( pkey );
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_sign: DigestSignInit failed" );
+    }
+    size_t sig_len = 0;
+    if ( EVP_DigestSign( dctx, nullptr, &sig_len,
+                         reinterpret_cast<const unsigned char*>( msg.data() ), msg.size() ) != 1 )
+    {
+       EVP_MD_CTX_free( dctx );
+       EVP_PKEY_free( pkey );
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_sign: DigestSign length failed" );
+    }
+    std::vector<char> sig( sig_len );
+    if ( EVP_DigestSign( dctx, reinterpret_cast<unsigned char*>( sig.data() ), &sig_len,
+                         reinterpret_cast<const unsigned char*>( msg.data() ), msg.size() ) != 1 )
+    {
+       EVP_MD_CTX_free( dctx );
+       EVP_PKEY_free( pkey );
+       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_sign: DigestSign failed" );
+    }
+    sig.resize( sig_len );
+    EVP_MD_CTX_free( dctx );
+    EVP_PKEY_free( pkey );
+    return sig;
+}
+
+inline bool aws_lc_mldsa87_verify( const std::vector<char>& pk,
+                                   const std::vector<char>& msg,
+                                   const std::vector<char>& sig )
+{
+    EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key( EVP_PKEY_ML_DSA_87, nullptr,
+                                                  reinterpret_cast<const unsigned char*>( pk.data() ), pk.size() );
+    if ( !pkey )
+       return false;
+    EVP_MD_CTX* dctx = EVP_MD_CTX_new();
+    if ( !dctx )
+    {
+       EVP_PKEY_free( pkey );
+       return false;
+    }
+    if ( EVP_DigestVerifyInit( dctx, nullptr, nullptr, nullptr, pkey ) != 1 )
+    {
+       EVP_MD_CTX_free( dctx );
+       EVP_PKEY_free( pkey );
+       return false;
+    }
+    int rc = EVP_DigestVerify( dctx, reinterpret_cast<const unsigned char*>( sig.data() ), sig.size(),
+                                reinterpret_cast<const unsigned char*>( msg.data() ), msg.size() );
+    EVP_MD_CTX_free( dctx );
+    EVP_PKEY_free( pkey );
+    return rc == 1;
+}
 #endif
 
 #if defined(FC_PQ_BACKEND_LIBOQS)
 // liboqs OQS_SIG_ml_dsa_87 path.
-inline bool liboqs_mldsa87_available();
-inline std::vector<char> liboqs_mldsa87_keypair_pk( std::vector<char>& sk_out );
+// Must wrap in extern "C" to prevent C++ name mangling inside fc::detail namespace
+extern "C" {
+#include <oqs/sig_ml_dsa.h>
+}
+
+inline bool liboqs_mldsa87_available()
+{
+   return OQS_SIG_ml_dsa_87_ipd_new() != nullptr;
+}
+
+inline std::vector<char> liboqs_mldsa87_keypair_pk( std::vector<char>& sk_out )
+{
+   sk_out.resize( OQS_SIG_ml_dsa_87_ipd_length_secret_key );
+   std::vector<char> pk( OQS_SIG_ml_dsa_87_ipd_length_public_key );
+   OQS_STATUS rc = OQS_SIG_ml_dsa_87_ipd_keypair(
+       reinterpret_cast<uint8_t*>( pk.data() ),
+       reinterpret_cast<uint8_t*>( sk_out.data() ) );
+   if ( rc != OQS_SUCCESS )
+      FC_THROW_EXCEPTION( fc::exception, "liboqs ML-DSA-87 keypair generation failed" );
+   return pk;
+}
+
 inline std::vector<char> liboqs_mldsa87_sign( const std::vector<char>& sk,
                                                const std::vector<char>& msg,
-                                               const std::vector<char>& entropy );
-inline bool              liboqs_mldsa87_verify( const std::vector<char>& pk,
-                                                  const std::vector<char>& msg,
-                                                  const std::vector<char>& sig );
+                                               const std::vector<char>& entropy )
+{
+   (void)entropy; // liboqs uses internal entropy for ML-DSA-87
+   std::vector<char> sig( OQS_SIG_ml_dsa_87_ipd_length_signature );
+   size_t sig_len = 0;
+   OQS_STATUS rc = OQS_SIG_ml_dsa_87_ipd_sign(
+       reinterpret_cast<uint8_t*>( sig.data() ), &sig_len,
+       reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
+       reinterpret_cast<const uint8_t*>( sk.data() ) );
+   if ( rc != OQS_SUCCESS )
+      FC_THROW_EXCEPTION( fc::exception, "liboqs ML-DSA-87 signing failed" );
+   sig.resize( sig_len );
+   return sig;
+}
+
+inline bool liboqs_mldsa87_verify( const std::vector<char>& pk,
+                                    const std::vector<char>& msg,
+                                    const std::vector<char>& sig )
+{
+   OQS_STATUS rc = OQS_SIG_ml_dsa_87_ipd_verify(
+       reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
+       reinterpret_cast<const uint8_t*>( sig.data() ), sig.size(),
+       reinterpret_cast<const uint8_t*>( pk.data() ) );
+   return rc == OQS_SUCCESS;
+}
 #endif
 
 } // namespace detail
@@ -234,16 +472,21 @@ const std::vector<char>& mldsa87_public_key::data() const
 
 std::string mldsa87_public_key::to_base58() const
 {
-   return fc::to_base58( _data );
+   return detail::encode_base58_with_prefix_checksum(
+       ML_DSA_87_BASE58_PREFIX,
+       (const unsigned char*)_data.data(), _data.size() );
 }
 
 mldsa87_public_key mldsa87_public_key::from_base58( const std::string& s )
 {
-   std::vector<char> data = fc::from_base58( s );
-   if ( data.size() != ML_DSA_87_PUBLIC_KEY_SIZE )
+   std::vector<unsigned char> data;
+   if ( !detail::decode_base58_with_prefix_checksum(
+           ML_DSA_87_BASE58_PREFIX, s, data, ML_DSA_87_PUBLIC_KEY_SIZE ) )
+   {
       FC_THROW_EXCEPTION( fc::exception,
-                          "mldsa87_public_key::from_base58: size mismatch" );
-   return mldsa87_public_key( data );
+                          "mldsa87_public_key::from_base58: invalid prefix, checksum, or size" );
+   }
+   return mldsa87_public_key( std::vector<char>( data.begin(), data.end() ) );
 }
 
 // ---------------------------------------------------------------------------
@@ -347,8 +590,19 @@ std::vector<char> mldsa87_sign_hedged( const mldsa87_private_key& sk,
                                        const std::vector<char>&   message,
                                        const std::vector<char>&   extra_entropy )
 {
-   (void)extra_entropy;
-   return sk.sign( message ); // sign() already builds hedged entropy internally
+   // Per FIPS 204 §5.2.2, incorporate caller-supplied entropy into the signing
+   // process. OpenSSL's ML-DSA-87 handles internal randomness; we mix
+   // extra_entropy into the message to bind caller entropy to the signature.
+   std::vector<char> msg_to_sign = message;
+   if ( !extra_entropy.empty() )
+   {
+      fc::sha256::encoder enc;
+      enc.write( message.data(), message.size() );
+      enc.write( extra_entropy.data(), extra_entropy.size() );
+      auto h = enc.result();
+      msg_to_sign.assign( h.data(), h.data() + fc::sha256::data_size() );
+   }
+   return sk.sign( msg_to_sign );
 }
 
 bool mldsa87_verify( const mldsa87_public_key& pk,
