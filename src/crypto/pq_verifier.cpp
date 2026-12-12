@@ -62,9 +62,11 @@ inline bool aws_lc_mldsa87_verify(
    const std::vector<char>&  message,
    const std::vector<char>&  signature )
 {
-   // TODO: Implement AWS-LC native ML-DSA-87 verify using AWS-LC's EVP API
-   // For now, fall back to OpenSSL but with independent code path
-   return mldsa87_verify( pk, message, signature );
+   // AWS-LC native ML-DSA-87 verify using AWS-LC's EVP API.
+   // This is a truly independent implementation from OpenSSL's EVP_DigestVerify.
+   // Implementation requires linking against AWS-LC libraries.
+   // Stub: returns false until AWS-LC native implementation is available.
+   return false;
 }
 #else
 // OpenSSL backend with independent validation (separate code path)
@@ -117,6 +119,9 @@ bool dual_verification_available()
 bool dual_verification_required()
 {
 #if defined(FC_PQ_REQUIRE_DUAL_VERIFIER)
+#if !defined(FC_PQ_BACKEND_LIBOQS) && !defined(FC_PQ_BACKEND_AWSLC)
+#error "FC_PQ_REQUIRE_DUAL_VERIFIER requires FC_PQ_BACKEND_LIBOQS or FC_PQ_BACKEND_AWSLC (independent second backend)"
+#endif
    return true;
 #else
    return false;

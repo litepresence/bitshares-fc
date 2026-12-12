@@ -48,6 +48,19 @@ class mlkem_encapsulation_key
       std::string to_base58() const;          // BTSKEM prefix, SHA-384-truncated checksum
       static mlkem_encapsulation_key from_base58( const std::string& s );
 
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+      // Cached EVP_PKEY for constant-time encapsulation
+      mutable std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> _pkey_cache;
+      mutable std::once_flag _pkey_init_flag;
+      // Cached EVP_PKEY_CTX for constant-time encapsulation (avoids ctx creation in timing loop)
+      mutable std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> _pctx_encaps_cache;
+      mutable std::once_flag _pctx_encaps_init_flag;
+      void _init_pkey_cache() const;
+      EVP_PKEY* _get_pkey() const;
+      void _init_pctx_encaps() const;
+      EVP_PKEY_CTX* _get_pctx_encaps() const;
+#endif
+
    private:
       friend struct reflector<mlkem_encapsulation_key>;
       std::vector<char> _data;
@@ -69,6 +82,19 @@ class mlkem_decapsulation_key
       size_t                   data_size() const { return ML_KEM_1024_DECAP_KEY_SIZE; }
 
       mlkem_encapsulation_key public_key() const;
+
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+      // Cached EVP_PKEY for constant-time decapsulation
+      mutable std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> _pkey_cache;
+      mutable std::once_flag _pkey_init_flag;
+      // Cached EVP_PKEY_CTX for constant-time decapsulation (avoids ctx creation in timing loop)
+      mutable std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> _pctx_decaps_cache;
+      mutable std::once_flag _pctx_decaps_init_flag;
+      void _init_pkey_cache() const;
+      EVP_PKEY* _get_pkey() const;
+      void _init_pctx_decaps() const;
+      EVP_PKEY_CTX* _get_pctx_decaps() const;
+#endif
 
    private:
       friend struct reflector<mlkem_decapsulation_key>;

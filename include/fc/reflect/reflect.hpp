@@ -13,6 +13,7 @@
 #include <boost/preprocessor/seq/size.hpp>
 #include <boost/preprocessor/seq/seq.hpp>
 #include <boost/preprocessor/stringize.hpp>
+#include <boost/preprocessor.hpp>
 #include <stdint.h>
 #include <string.h>
 #include <type_traits>

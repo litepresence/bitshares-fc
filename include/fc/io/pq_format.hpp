@@ -17,8 +17,8 @@ enum class pq_format : uint8_t {
 // Thread-local format selection. Defaults to legacy so that all existing
 // serialization code continues to emit genesis-era bytes unless explicitly
 // switched to current.
-inline pq_format& get_pq_format();
-inline void   set_pq_format( pq_format f );
+pq_format& get_pq_format();
+void   set_pq_format( pq_format f );
 
 // RAII scope guard: temporarily set the format and restore on destruction.
 struct scoped_pq_format

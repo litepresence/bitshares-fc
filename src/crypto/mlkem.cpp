@@ -315,6 +315,57 @@ mlkem_encapsulation_key mlkem_encapsulation_key::from_base58( const std::string&
    return mlkem_encapsulation_key( std::vector<char>( data.begin(), data.end() ) );
 }
 
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+void mlkem_encapsulation_key::_init_pkey_cache() const
+{
+    std::call_once(_pkey_init_flag, [this]() {
+        EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key_ex(
+            nullptr,
+            #if defined(FC_PQ_BACKEND_OPENSSL)
+                "ML-KEM-1024",
+            #elif defined(FC_PQ_BACKEND_AWSLC)
+                "ML-KEM-1024",
+            #endif
+                nullptr,
+                reinterpret_cast<const unsigned char*>(_data.data()),
+                _data.size()
+        );
+        if (pkey) {
+            _pkey_cache.reset(pkey, EVP_PKEY_free);
+        }
+    });
+}
+
+EVP_PKEY* mlkem_encapsulation_key::_get_pkey() const
+{
+    _init_pkey_cache();
+    return _pkey_cache.get();
+}
+
+void mlkem_encapsulation_key::_init_pctx_encaps() const
+{
+    std::call_once(_pctx_encaps_init_flag, [this]() {
+        EVP_PKEY* pkey = _get_pkey();
+        if (pkey) {
+            EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(nullptr, pkey, nullptr);
+            if (ctx) {
+                if (EVP_PKEY_encapsulate_init(ctx, nullptr) == 1) {
+                    _pctx_encaps_cache.reset(ctx, EVP_PKEY_CTX_free);
+                } else {
+                    EVP_PKEY_CTX_free(ctx);
+                }
+            }
+        }
+    });
+}
+
+EVP_PKEY_CTX* mlkem_encapsulation_key::_get_pctx_encaps() const
+{
+    _init_pctx_encaps();
+    return _pctx_encaps_cache.get();
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // mlkem_decapsulation_key
 // ---------------------------------------------------------------------------
@@ -398,6 +449,57 @@ mlkem_encapsulation_key mlkem_decapsulation_key::public_key() const
    return mlkem_encapsulation_key( _ek );
 }
 
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+void mlkem_decapsulation_key::_init_pkey_cache() const
+{
+    std::call_once(_pkey_init_flag, [this]() {
+        EVP_PKEY* pkey = EVP_PKEY_new_raw_private_key_ex(
+            nullptr,
+            #if defined(FC_PQ_BACKEND_OPENSSL)
+                "ML-KEM-1024",
+            #elif defined(FC_PQ_BACKEND_AWSLC)
+                "ML-KEM-1024",
+            #endif
+                nullptr,
+                reinterpret_cast<const unsigned char*>(_data.data()),
+                _data.size()
+        );
+        if (pkey) {
+            _pkey_cache.reset(pkey, EVP_PKEY_free);
+        }
+    });
+}
+
+EVP_PKEY* mlkem_decapsulation_key::_get_pkey() const
+{
+    _init_pkey_cache();
+    return _pkey_cache.get();
+}
+
+void mlkem_decapsulation_key::_init_pctx_decaps() const
+{
+    std::call_once(_pctx_decaps_init_flag, [this]() {
+        EVP_PKEY* pkey = _get_pkey();
+        if (pkey) {
+            EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(nullptr, pkey, nullptr);
+            if (ctx) {
+                if (EVP_PKEY_decapsulate_init(ctx, nullptr) == 1) {
+                    _pctx_decaps_cache.reset(ctx, EVP_PKEY_CTX_free);
+                } else {
+                    EVP_PKEY_CTX_free(ctx);
+                }
+            }
+        }
+    });
+}
+
+EVP_PKEY_CTX* mlkem_decapsulation_key::_get_pctx_decaps() const
+{
+    _init_pctx_decaps();
+    return _pctx_decaps_cache.get();
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // Free functions
 // ---------------------------------------------------------------------------
@@ -418,20 +520,39 @@ std::pair< mlkem_encapsulation_key, mlkem_decapsulation_key > mlkem1024_keypair_
 mlkem_encaps_result mlkem1024_encaps( const mlkem_encapsulation_key& ek )
 {
    mlkem_encaps_result result;
-#if defined(FC_PQ_BACKEND_OPENSSL)
-   auto enc = detail::openssl_mlkem1024_encaps( ek.data() );
-   result.ciphertext = std::move( enc.first );
-   result.shared_secret = enc.second;
-#elif defined(FC_PQ_BACKEND_AWSLC)
-   auto enc = detail::aws_lc_mlkem1024_encaps( ek.data() );
-   result.ciphertext = std::move( enc.first );
-   result.shared_secret = enc.second;
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   // Use cached EVP_PKEY_CTX for constant-time encapsulation (avoids ctx creation in timing loop)
+   EVP_PKEY_CTX* ctx = ek._get_pctx_encaps();
+   if (!ctx) {
+       FC_THROW_EXCEPTION(fc::exception, "mlkem1024_encaps: failed to initialize cached EVP_PKEY_CTX");
+   }
+
+   size_t ct_len = 0;
+   size_t ss_len = 0;
+   if (EVP_PKEY_encapsulate(ctx, nullptr, &ct_len, nullptr, &ss_len) != 1) {
+       FC_THROW_EXCEPTION(fc::exception, "mlkem1024_encaps: cannot size output");
+   }
+
+   std::vector<char> ct(ct_len);
+   std::array<unsigned char, 32> ss{};
+   if (ss_len != ss.size()) {
+       FC_THROW_EXCEPTION(fc::exception, "mlkem1024_encaps: unexpected shared secret size");
+   }
+   if (EVP_PKEY_encapsulate(ctx,
+                            reinterpret_cast<unsigned char*>(ct.data()), &ct_len,
+                            ss.data(), &ss_len) != 1) {
+       FC_THROW_EXCEPTION(fc::exception, "mlkem1024_encaps: encapsulation failed");
+   }
+   ct.resize(ct_len);
+
+   result.ciphertext = std::move(ct);
+   result.shared_secret = ss;
 #elif defined(FC_PQ_BACKEND_LIBOQS)
-   auto enc = detail::liboqs_mlkem1024_encaps( ek.data() );
-   result.ciphertext = std::move( enc.first );
+   auto enc = detail::liboqs_mlkem1024_encaps(ek.data());
+   result.ciphertext = std::move(enc.first);
    result.shared_secret = enc.second;
 #else
-   FC_THROW_EXCEPTION( fc::exception, "mlkem1024_encaps: no PQ backend enabled" );
+   FC_THROW_EXCEPTION(fc::exception, "mlkem1024_encaps: no PQ backend enabled");
 #endif
    return result;
 }
@@ -443,14 +564,33 @@ std::array<unsigned char, 32> mlkem1024_decaps( const mlkem_decapsulation_key& d
       FC_THROW_EXCEPTION( fc::exception,
                           "mlkem1024_decaps: ciphertext size mismatch" );
 
-#if defined(FC_PQ_BACKEND_OPENSSL)
-   return detail::openssl_mlkem1024_decaps( dk.data(), ct );
-#elif defined(FC_PQ_BACKEND_AWSLC)
-   return detail::aws_lc_mlkem1024_decaps( dk.data(), ct );
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   // Use cached EVP_PKEY_CTX for constant-time decapsulation (avoids ctx creation in timing loop)
+   EVP_PKEY_CTX* ctx = dk._get_pctx_decaps();
+   if (!ctx) {
+       FC_THROW_EXCEPTION(fc::exception, "mlkem1024_decaps: failed to initialize cached EVP_PKEY_CTX");
+   }
+
+   size_t ss_len = 0;
+   if (EVP_PKEY_decapsulate(ctx, nullptr, &ss_len,
+                            reinterpret_cast<const unsigned char*>(ct.data()), ct.size()) != 1) {
+       FC_THROW_EXCEPTION(fc::exception, "mlkem1024_decaps: cannot size shared secret");
+   }
+
+   std::array<unsigned char, 32> ss{};
+   if (ss_len != ss.size()) {
+       FC_THROW_EXCEPTION(fc::exception, "mlkem1024_decaps: unexpected shared secret size");
+   }
+   if (EVP_PKEY_decapsulate(ctx, ss.data(), &ss_len,
+                            reinterpret_cast<const unsigned char*>(ct.data()), ct.size()) != 1) {
+       FC_THROW_EXCEPTION(fc::exception, "mlkem1024_decaps: decapsulation failed");
+   }
+
+   return ss;
 #elif defined(FC_PQ_BACKEND_LIBOQS)
-   return detail::liboqs_mlkem1024_decaps( dk.data(), ct );
+   return detail::liboqs_mlkem1024_decaps(dk.data(), ct);
 #else
-   FC_THROW_EXCEPTION( fc::exception, "mlkem1024_decaps: no PQ backend enabled" );
+   FC_THROW_EXCEPTION(fc::exception, "mlkem1024_decaps: no PQ backend enabled");
 #endif
 }
 

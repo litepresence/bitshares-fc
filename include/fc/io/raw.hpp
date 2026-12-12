@@ -11,6 +11,8 @@
 #include <fc/exception/exception.hpp>
 #include <fc/io/raw_fwd.hpp>
 #include <fc/container/zeroed_array.hpp>
+#include <fc/safe.hpp>
+#include <fc/crypto/sha256.hpp>
 #include <algorithm>
 #include <map>
 #include <deque>
@@ -228,6 +230,22 @@ namespace fc {
        FC_ASSERT( _max_depth > 0 );
        fc::raw::pack( s, std::string(v), _max_depth - 1 );
     }
+
+
+// Specialization for fc::sha256::encoder with character arrays (string literals)
+template<size_t N>
+inline void pack( fc::sha256::encoder& e, const char (&v)[N], uint32_t _max_depth )
+{
+   FC_ASSERT( _max_depth > 0 );
+   e.write( v, N - 1 ); // exclude null terminator
+}
+
+// Specialization for fc::sha256::encoder with const char* (decayed string literals)
+inline void pack( fc::sha256::encoder& e, const char* v, uint32_t _max_depth )
+{
+   FC_ASSERT( _max_depth > 0 );
+   e.write( v, strlen(v) );
+}
 
     template<typename Stream, typename T>
     void pack( Stream& s, const safe<T>& v, uint32_t _max_depth )

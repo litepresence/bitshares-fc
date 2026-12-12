@@ -30,7 +30,10 @@ inline const char* argon2_salt_prefix( argon2_tier tier )
    return tier == argon2_tier::light ? "BTS-PQ-LIGHT/v1/" : "BTS-PQ-HIGH/v1/";
 }
 
-// Entropy floor: 80 bits for the high tier.
+// Entropy floor: 60 bits for the light tier, 80 bits for the high tier.
+// Spec §7.2 also sets a 12-character minimum for the light tier, enforced in
+// entropy_meets_floor().
+constexpr uint32_t ARGON2ID_LIGHT_TIER_ENTROPY_FLOOR_BITS = 60;
 constexpr uint32_t ARGON2ID_HIGH_TIER_ENTROPY_FLOOR_BITS = 80;
 
 /**

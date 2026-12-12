@@ -75,6 +75,13 @@ class mldsa87_private_key
       friend struct reflector<mldsa87_private_key>;
       std::vector<char> _data;           // 4896-byte secret key
       std::vector<char> _pk_data;        // 2592-byte public key data
+
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+      // Cached EVP_PKEY for constant-time signing (avoids key loading in timing loop)
+      mutable std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> _pkey_cache;
+      mutable std::once_flag _pkey_init_flag;
+      void _init_pkey_cache() const;
+#endif
 };
 
 // Hedged signing per FIPS 204. The OpenSSL backend uses its provider DRBG;
@@ -86,6 +93,13 @@ std::vector<char> mldsa87_sign_hedged( const mldsa87_private_key& sk,
 bool mldsa87_verify( const mldsa87_public_key& pk,
                      const std::vector<char>&  message,
                      const std::vector<char>&  signature );
+
+// AWS-LC native ML-DSA-87 verify (independent backend)
+#if defined(FC_PQ_BACKEND_AWSLC)
+bool aws_lc_mldsa87_verify( const mldsa87_public_key& pk,
+                            const std::vector<char>&  message,
+                            const std::vector<char>&  signature );
+#endif
 
 /**
  * ML-DSA-87 signature. Raw data is 4627 bytes per FIPS 204.

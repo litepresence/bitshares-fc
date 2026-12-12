@@ -1,6 +1,9 @@
 #include <fc/crypto/argon2id.hpp>
 #include <fc/fwd_impl.hpp>
 #include <fc/exception/exception.hpp>
+#include <argon2.h>
+#include <string>
+#include <vector>
 #include <cstring>
 #include <cstdlib>
 #include <algorithm>
@@ -17,9 +20,11 @@ namespace detail {
 // Argon2id backend operations. The actual Argon2id primitive is provided by a
 // native library (libsodium / libcrypt / liboqs) when available; otherwise this
 // throws pq_exception rather than silently falling back to weak crypto.
-#if defined(FC_PQ_BACKEND_OPENSSL)
-// OpenSSL 3.x does not ship Argon2id natively. Stub throws at runtime.
-inline bool openssl_argon2id_available() { return false; }
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_LIBOQS)
+// OpenSSL 3.x does not ship Argon2id natively. fc vendors the PHC reference
+// implementation (vendor/argon2, CC0/Apache-2.0) and calls argon2id_hash_raw.
+// This is also used as the fallback for the liboqs backend.
+inline bool openssl_argon2id_available() { return true; }
 inline std::vector<char> openssl_argon2id_derive( const std::vector<char>& password,
                                                    const std::vector<char>& salt,
                                                    size_t                   output_len,
@@ -27,7 +32,18 @@ inline std::vector<char> openssl_argon2id_derive( const std::vector<char>& passw
                                                    uint32_t                 memory_kib,
                                                    uint32_t                 parallelism )
 {
-   FC_THROW_EXCEPTION( fc::exception, "openssl_argon2id_derive: Argon2id not available in OpenSSL backend" );
+   std::vector<char> out( output_len );
+   const char* pwd_ptr  = password.empty() ? "" : password.data();
+   const char* salt_ptr = salt.empty()     ? "" : salt.data();
+   int rc = argon2id_hash_raw( time_cost, memory_kib, parallelism,
+                               pwd_ptr, password.size(),
+                               salt_ptr, salt.size(),
+                               out.data(), out.size() );
+   if ( rc != ARGON2_OK )
+      FC_THROW_EXCEPTION( fc::exception,
+                          "argon2id_derive failed: ${e}",
+                          ( "e", std::string( argon2_error_message( rc ) ) ) );
+   return out;
 }
 #endif
 
@@ -43,14 +59,18 @@ inline std::vector<char> aws_lc_argon2id_derive( const std::vector<char>& passwo
 #endif
 
 #if defined(FC_PQ_BACKEND_LIBOQS)
-// liboqs Argon2id.
-inline bool liboqs_argon2id_available();
+// liboqs doesn't provide Argon2id; use OpenSSL implementation instead.
+inline bool liboqs_argon2id_available() { return false; }
 inline std::vector<char> liboqs_argon2id_derive( const std::vector<char>& password,
                                                   const std::vector<char>& salt,
                                                   size_t                   output_len,
                                                   uint32_t                 time_cost,
                                                   uint32_t                 memory_kib,
-                                                  uint32_t                 parallelism );
+                                                  uint32_t                 parallelism )
+{
+   FC_THROW_EXCEPTION( fc::exception, "liboqs backend does not provide Argon2id; use OpenSSL" );
+   return {};
+}
 #endif
 
 } // namespace detail
@@ -76,14 +96,12 @@ std::vector<char> argon2id_derive( const std::vector<char>& password,
       FC_THROW_EXCEPTION( fc::exception,
                           "argon2id_derive: output_len must be >= 16 bytes" );
 
-#if defined(FC_PQ_BACKEND_OPENSSL)
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_LIBOQS)
+// Argon2id is not a PQ primitive; use OpenSSL implementation for all backends.
    return detail::openssl_argon2id_derive( password, salt, output_len,
                                            time_cost, memory_kib, parallelism );
 #elif defined(FC_PQ_BACKEND_AWSLC)
    return detail::aws_lc_argon2id_derive( password, salt, output_len,
-                                          time_cost, memory_kib, parallelism );
-#elif defined(FC_PQ_BACKEND_LIBOQS)
-   return detail::liboqs_argon2id_derive( password, salt, output_len,
                                           time_cost, memory_kib, parallelism );
 #else
    FC_THROW_EXCEPTION( fc::exception, "argon2id_derive: no PQ backend enabled" );
@@ -115,11 +133,11 @@ bool entropy_meets_floor( const std::string& password, uint32_t bits )
 {
    // Simple entropy estimate: count character classes and estimate bits.
    // For practical purposes, we require:
-   //   - At least 8 characters
+   //   - At least 12 characters (Spec §7.2 light-tier floor)
    //   - Multiple character classes (lower, upper, digit, symbol)
    // This is a heuristic; for production, use zxcvbn or similar.
 
-   if ( password.size() < 8 )
+   if ( password.size() < 12 )
       return false;
 
    bool has_lower = false, has_upper = false, has_digit = false, has_symbol = false;

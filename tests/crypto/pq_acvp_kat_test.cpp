@@ -2,8 +2,11 @@
 
 #include <fc/crypto/mldsa.hpp>
 #include <fc/crypto/mlkem.hpp>
-#include <fc/crypto/slhdsa.hpp>
 #include <fc/exception/exception.hpp>
+
+#ifdef FC_PQ_SLHDSA_AGILITY
+#include <fc/crypto/slhdsa.hpp>
+#endif
 
 #include "pq_acvp_vectors.hpp"
 
@@ -162,6 +165,8 @@ BOOST_AUTO_TEST_CASE( ml_kem_1024_implicit_rejection_differs )
 // SLH-DSA ACVP KATs
 // ---------------------------------------------------------------------------
 
+#ifdef FC_PQ_SLHDSA_AGILITY
+
 BOOST_AUTO_TEST_CASE( acvp_slhdsa_128s_sign_verify_roundtrip )
 {
    auto pk_data = from_hex( fc_acvp::SLH_DSA_128S_KEYGEN_PK );
@@ -195,3 +200,5 @@ BOOST_AUTO_TEST_CASE( slhdsa_rejects_wrong_key_length )
                              std::vector<char>( 31, 0 ) ),
       fc::exception );
 }
+
+#endif // FC_PQ_SLHDSA_AGILITY

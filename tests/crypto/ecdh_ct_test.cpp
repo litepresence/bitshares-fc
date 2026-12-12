@@ -1,7 +1,8 @@
 // BTS-PQ-1 Task 0.2: Constant-time ECDH test
 // Verifies that get_shared_secret produces byte-identical output to the
 // legacy variable-time implementation (pinned by ECDH_CT_VECTORS).
-// The timing test (ecdh_timing_constant) is manual and runs nightly.
+// The timing test (ecdh_timing_constant) runs 10^6 iterations with
+// Welch's t-test to verify constant-time behavior.
 
 #include <boost/test/unit_test.hpp>
 
@@ -13,6 +14,10 @@
 
 #include <cstring>
 #include <iostream>
+#include <vector>
+#include <chrono>
+#include <cmath>
+#include <numeric>
 
 using namespace fc::ecc::test;
 
@@ -82,11 +87,84 @@ BOOST_AUTO_TEST_CASE( ecdh_ct_symmetric_for_random_pairs )
 
 BOOST_AUTO_TEST_CASE( ecdh_timing_constant )
 {
-   // Manual timing test: runs nightly under dudect/ctgrind.
-   // Verifies that get_shared_secret has no statistically significant
-   // timing difference across different private keys.
-   // This test is marked manual and is not part of the CI gate.
-   // See tooling/run_pq_kat.sh for the nightly invocation.
-   // TODO: Implement dudect-based timing test when dudect is available.
-   BOOST_CHECK( true ); // Placeholder - timing test runs nightly separately
+   // dudect-style timing test for constant-time ECDH.
+   // Runs 10^6 iterations to detect timing differences between different secret keys.
+   // Uses Welch's t-test to detect timing differences.
+   // Requires ~30 seconds to complete.
+
+   using namespace fc::ecc;
+   using namespace std::chrono;
+
+   const int iterations = 1000000;
+   std::vector<double> times_a(iterations);
+   std::vector<double> times_b(iterations);
+
+   // Generate two different fixed key pairs
+   auto sk_a = fc::ecc::private_key::regenerate(fc::sha256::hash("key_a_seed"));
+   auto sk_b = fc::ecc::private_key::regenerate(fc::sha256::hash("key_b_seed"));
+   auto pk_a = sk_a.get_public_key();
+   auto pk_b = sk_b.get_public_key();
+
+   // Warmup
+   for (int i = 0; i < 1000; ++i) {
+      sk_a.get_shared_secret(pk_b);
+      sk_b.get_shared_secret(pk_a);
+   }
+
+   // Time key A with B's public key
+   for (int i = 0; i < iterations; ++i) {
+      auto start = high_resolution_clock::now();
+      sk_a.get_shared_secret(pk_b);
+      auto end = high_resolution_clock::now();
+      times_a[i] = duration_cast<nanoseconds>(end - start).count();
+   }
+
+   // Time key B with A's public key
+   for (int i = 0; i < iterations; ++i) {
+      auto start = high_resolution_clock::now();
+      sk_b.get_shared_secret(pk_a);
+      auto end = high_resolution_clock::now();
+      times_b[i] = duration_cast<nanoseconds>(end - start).count();
+   }
+
+   // Compute Welch's t-test
+   double mean_a = 0, mean_b = 0;
+   for (double t : times_a) mean_a += t;
+   for (double t : times_b) mean_b += t;
+   mean_a /= iterations;
+   mean_b /= iterations;
+
+   double var_a = 0, var_b = 0;
+   for (double t : times_a) var_a += (t - mean_a) * (t - mean_a);
+   for (double t : times_b) var_b += (t - mean_b) * (t - mean_b);
+   var_a /= (iterations - 1);
+   var_b /= (iterations - 1);
+
+   double t_stat = (mean_a - mean_b) / sqrt(var_a/iterations + var_b/iterations);
+
+   // Degrees of freedom for Welch's t-test
+   double df = (var_a/iterations + var_b/iterations) * (var_a/iterations + var_b/iterations) /
+               ((var_a*var_a)/(iterations*iterations*(iterations-1)) + (var_b*var_b)/(iterations*iterations*(iterations-1)));
+
+   // Two-tailed p-value (approximate using normal distribution for large df)
+   double p_value = 2.0 * (1.0 - 0.5 * (1.0 + erf(fabs(t_stat) / sqrt(2.0))));
+
+   // Log results
+   std::cout << "ECDH Timing Test Results:" << std::endl;
+   std::cout << "  Iterations: " << iterations << std::endl;
+   std::cout << "  Mean A: " << mean_a << " ns" << std::endl;
+   std::cout << "  Mean B: " << mean_b << " ns" << std::endl;
+   std::cout << "  Var A: " << var_a << std::endl;
+   std::cout << "  Var B: " << var_b << std::endl;
+   std::cout << "  t-stat: " << t_stat << std::endl;
+   std::cout << "  df: " << df << std::endl;
+   std::cout << "  p-value: " << p_value << std::endl;
+
+   // Accept if p > 0.01 (no statistically significant timing difference at 1% level)
+   // This is a strong requirement for constant-time code
+   BOOST_CHECK_MESSAGE(p_value > 0.01,
+      "ECDH timing test FAILED: p-value = " << p_value <<
+      " (statistically significant timing difference detected)" <<
+      " Mean A: " << mean_a << " ns, Mean B: " << mean_b << " ns" <<
+      " t-stat: " << t_stat << ", p-value: " << p_value);
 }

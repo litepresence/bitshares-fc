@@ -496,6 +496,27 @@ mldsa87_public_key mldsa87_public_key::from_base58( const std::string& s )
 mldsa87_private_key::mldsa87_private_key()
 {}
 
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+void mldsa87_private_key::_init_pkey_cache() const
+{
+    std::call_once(_pkey_init_flag, [this]() {
+        EVP_PKEY* pkey = EVP_PKEY_new_raw_private_key(
+            #if defined(FC_PQ_BACKEND_OPENSSL)
+                EVP_PKEY_ML_DSA_87,
+            #elif defined(FC_PQ_BACKEND_AWSLC)
+                EVP_PKEY_ML_DSA_87,
+            #endif
+                nullptr,
+                reinterpret_cast<const unsigned char*>(_data.data()),
+                _data.size()
+        );
+        if (pkey) {
+            _pkey_cache.reset(pkey, EVP_PKEY_free);
+        }
+    });
+}
+#endif
+
 mldsa87_private_key mldsa87_private_key::generate()
 {
    mldsa87_private_key sk;
@@ -539,14 +560,40 @@ std::vector<char> mldsa87_private_key::sign( const std::vector<char>& message ) 
    // OpenSSL's ML-DSA provider applies FIPS 204 hedged signing with its
    // internal DRBG. The provider does not expose a way to inject caller
    // entropy, so the detail call keeps the parameter unused.
-#if defined(FC_PQ_BACKEND_OPENSSL)
-   return detail::openssl_mldsa87_sign( _data, message, {} );
-#elif defined(FC_PQ_BACKEND_AWSLC)
-   return detail::aws_lc_mldsa87_sign( _data, message, {} );
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   // Use cached EVP_PKEY for constant-time signing
+   _init_pkey_cache();
+   if (!_pkey_cache) {
+       FC_THROW_EXCEPTION(fc::exception, "mldsa87_private_key::sign: failed to initialize cached EVP_PKEY");
+   }
+   
+   EVP_MD_CTX* dctx = EVP_MD_CTX_new();
+   if (!dctx) {
+       FC_THROW_EXCEPTION(fc::exception, "mldsa87_private_key::sign: cannot create digest context");
+   }
+   if (EVP_DigestSignInit(dctx, nullptr, nullptr, nullptr, _pkey_cache.get()) != 1) {
+       EVP_MD_CTX_free(dctx);
+       FC_THROW_EXCEPTION(fc::exception, "mldsa87_private_key::sign: DigestSignInit failed");
+   }
+   size_t sig_len = 0;
+   if (EVP_DigestSign(dctx, nullptr, &sig_len,
+                      reinterpret_cast<const unsigned char*>(message.data()), message.size()) != 1) {
+       EVP_MD_CTX_free(dctx);
+       FC_THROW_EXCEPTION(fc::exception, "mldsa87_private_key::sign: DigestSign length failed");
+   }
+   std::vector<char> sig(sig_len);
+   if (EVP_DigestSign(dctx, reinterpret_cast<unsigned char*>(sig.data()), &sig_len,
+                      reinterpret_cast<const unsigned char*>(message.data()), message.size()) != 1) {
+       EVP_MD_CTX_free(dctx);
+       FC_THROW_EXCEPTION(fc::exception, "mldsa87_private_key::sign: DigestSign failed");
+   }
+   sig.resize(sig_len);
+   EVP_MD_CTX_free(dctx);
+   return sig;
 #elif defined(FC_PQ_BACKEND_LIBOQS)
-   return detail::liboqs_mldsa87_sign( _data, message, {} );
+   return detail::liboqs_mldsa87_sign(_data, message, {});
 #else
-   FC_THROW_EXCEPTION( fc::exception, "mldsa87_private_key::sign: no PQ backend enabled" );
+   FC_THROW_EXCEPTION(fc::exception, "mldsa87_private_key::sign: no PQ backend enabled");
 #endif
 }
 

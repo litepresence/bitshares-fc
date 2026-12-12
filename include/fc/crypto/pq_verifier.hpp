@@ -51,4 +51,7 @@ bool pq_single_verify(
    const std::vector<char>&  message,
    const std::vector<char>&  signature );
 
+// True if dual verification is required by compile-time flag.
+bool dual_verification_required();
+
 } // namespace fc

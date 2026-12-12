@@ -28,7 +28,13 @@ class sha256
     static sha256 hash( const T& t ) 
     { 
       sha256::encoder e; 
-      fc::raw::pack(e,t);
+      // For trivially copyable types, write directly to encoder
+      // For other types, use fc::raw::pack (which uses reflection)
+      if constexpr (std::is_trivially_copyable_v<T>) {
+         e.write( reinterpret_cast<const char*>(&t), sizeof(T) );
+      } else {
+         fc::raw::pack(e, t);
+      }
       return e.result(); 
     } 
 

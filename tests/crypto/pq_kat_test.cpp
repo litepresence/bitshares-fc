@@ -13,6 +13,17 @@
 #include <iostream>
 #include <array>
 #include <chrono>
+#include <cstdlib>
+#include <string>
+
+// PQ timing tests are nightly-only per side-channel-timing-audit Rule 5.
+// They measure OpenSSL 3.5 provider constant-time behavior. Set
+// BTS_RUN_PQ_TIMING_TESTS=1 to run them (nightly CI only).
+static bool should_run_pq_timing_tests()
+{
+   const char* env = std::getenv("BTS_RUN_PQ_TIMING_TESTS");
+   return env && std::string(env) == "1";
+}
 
 // ---------------------------------------------------------------------------
 // ML-DSA-87 KAT
@@ -72,26 +83,28 @@ BOOST_AUTO_TEST_CASE( hybrid_kat_test )
    std::vector<char> classical( { 0x01, 0x02, 0x03 } );
    std::vector<char> pq( { 0x04, 0x05, 0x06, 0x07 } );
    std::vector<char> context( { 'c', 't', 'x' } );
+   std::vector<char> party_u( { 'u', 's', 'e', 'r' } );
+   std::vector<char> party_v( { 'v', 'e', 'r', 'i', 'f', 'y' } );
 
-   auto derived = fc::hybrid_sp800_56c_combine( classical, pq, context, 32 );
+   auto derived = fc::hybrid_sp800_56c_combine( classical, pq, context, party_u, party_v, 32 );
    auto derived_size = derived.size();
    BOOST_CHECK( derived_size == 32 );
 
    // Deterministic: same inputs => same output.
-   auto derived2 = fc::hybrid_sp800_56c_combine( classical, pq, context, 32 );
+   auto derived2 = fc::hybrid_sp800_56c_combine( classical, pq, context, party_u, party_v, 32 );
    auto derived2_size = derived2.size();
    BOOST_CHECK( derived2_size == derived_size );
    BOOST_CHECK_EQUAL_COLLECTIONS( derived.begin(), derived.end(),
                                   derived2.begin(), derived2.end() );
 
    // PQ-only (empty classical) still works.
-   auto pq_only = fc::hybrid_sp800_56c_combine( {}, pq, context, 32 );
+   auto pq_only = fc::hybrid_sp800_56c_combine( {}, pq, context, party_u, party_v, 32 );
    auto pq_only_size = pq_only.size();
    BOOST_CHECK( pq_only_size == 32 );
    BOOST_CHECK( pq_only != derived ); // different IKM => different output
 
    // output_len > 48 must throw.
-   BOOST_CHECK_THROW( fc::hybrid_sp800_56c_combine( classical, pq, context, 49 ),
+   BOOST_CHECK_THROW( fc::hybrid_sp800_56c_combine( classical, pq, context, party_u, party_v, 49 ),
                       fc::exception );
 }
 
@@ -213,11 +226,15 @@ BOOST_AUTO_TEST_CASE( hybrid_signature_test )
 // ---------------------------------------------------------------------------
 BOOST_AUTO_TEST_CASE( mldsa87_constant_time_test )
 {
-   // Constant-time signing test: ML-DSA signing must not leak timing
-   // information that could reveal the private key. This is a basic
-   // dudect-style test comparing timing of signing with two different
-   // keys.
-   auto kp1 = fc::mldsa87_private_key::generate();
+    // Constant-time signing test: ML-DSA signing must not leak timing
+    // information that could reveal the private key. This is a basic
+    // dudect-style test comparing timing of signing with two different
+    // keys.
+    if (!should_run_pq_timing_tests()) {
+        BOOST_TEST_MESSAGE("ML-DSA-87 constant-time test skipped (set BTS_RUN_PQ_TIMING_TESTS=1 to run)");
+        return;
+    }
+    auto kp1 = fc::mldsa87_private_key::generate();
    auto kp2 = fc::mldsa87_private_key::generate();
 
    std::vector<char> message( { 'c', 'o', 'n', 's', 't', 'a', 'n', 't', '-',

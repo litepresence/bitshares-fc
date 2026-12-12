@@ -90,10 +90,26 @@ namespace fc { namespace ecc {
     {
       FC_ASSERT( my->_key != empty_priv );
       FC_ASSERT( other.my->_key != empty_pub );
-      public_key_data pub(other.my->_key);
-      FC_ASSERT( secp256k1_ec_pubkey_tweak_mul( detail::_get_context(), pub.data(), pub.size(),
-                                                (unsigned char*) my->_key.data() ) );
-      return fc::sha512::hash( (char*) pub.data() + 1, pub.size() - 1 );
+
+      // Constant-time ECDH. secp256k1_ecdh is the library's public
+      // constant-time ECDH primitive (fixed-window scalar multiplication);
+      // it computes seckey * pubkey and returns the compressed x-coordinate,
+      // byte-identical to the legacy variable-time
+      // secp256k1_ec_pubkey_tweak_mul result. (secp256k1_ecmult_const is not
+      // exported by the vendored secp256k1-zkp, so secp256k1_ecdh is the
+      // constant-time primitive available here.)
+      //
+      // output[0] is the compression prefix; output[1..32] is the x-coordinate.
+      
+      unsigned char output[33];
+      const unsigned char* pub_ptr = other.my->_key.data();
+      const unsigned char* seckey = (const unsigned char*) my->_key.data();
+      
+      int ret = secp256k1_ecdh( detail::_get_context(), output, pub_ptr, seckey );
+      FC_ASSERT( ret == 1 );
+      
+      // Return SHA-512 hash of x-coordinate (same as legacy for compatibility)
+      return fc::sha512::hash( (char*) output + 1, 32 );
     }
 
 

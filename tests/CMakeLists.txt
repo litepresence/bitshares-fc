@@ -37,6 +37,7 @@ add_executable( all_tests all_tests.cpp
                           crypto/bigint_test.cpp
                           crypto/blind.cpp
                           crypto/ecdh_ct_test.cpp
+                          crypto/dudect_pq_timing_test.cpp
                           crypto/pq_codec_test.cpp
                           io/pq_format_test.cpp
                           crypto/rand_test.cpp
@@ -45,6 +46,7 @@ add_executable( all_tests all_tests.cpp
                           crypto/pq_acvp_kat_test.cpp
                            crypto/argon2id_tier_test.cpp
                           crypto/pq_verifier_test.cpp
+                          crypto/varint_encoding_test.cpp
                           io/json_tests.cpp
                           io/stream_tests.cpp
                           io/tcp_test.cpp
