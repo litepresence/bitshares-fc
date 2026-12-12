@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <memory>
+#include <mutex>
 #include <utility>
 
 namespace fc {
@@ -273,22 +274,80 @@ inline std::array<unsigned char,32> liboqs_mlkem1024_decaps(
 
 mlkem_encapsulation_key::mlkem_encapsulation_key()
    : _data( ML_KEM_1024_ENCAP_KEY_SIZE, 0 )
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   , _pkey_cache( nullptr, EVP_PKEY_free )
+   , _pctx_encaps_cache( nullptr, EVP_PKEY_CTX_free )
+#endif
 {}
 
+mlkem_encapsulation_key::mlkem_encapsulation_key( mlkem_encapsulation_key&& other ) noexcept
+   : _data( std::move( other._data ) )
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   , _pkey_cache( std::move( other._pkey_cache ) )
+   , _pkey_init_flag()
+   , _pctx_encaps_cache( std::move( other._pctx_encaps_cache ) )
+   , _pctx_encaps_init_flag()
+#endif
+{}
+
+mlkem_encapsulation_key::mlkem_encapsulation_key( const mlkem_encapsulation_key& other )
+   : _data( other._data )
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   , _pkey_cache( nullptr, EVP_PKEY_free )
+   , _pkey_init_flag()
+   , _pctx_encaps_cache( nullptr, EVP_PKEY_CTX_free )
+   , _pctx_encaps_init_flag()
+#endif
+{}
+
+mlkem_encapsulation_key& mlkem_encapsulation_key::operator=( mlkem_encapsulation_key&& other ) noexcept
+{
+   if( this != &other )
+   {
+      _data = std::move( other._data );
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+      _pkey_cache = std::move( other._pkey_cache );
+      _pctx_encaps_cache = std::move( other._pctx_encaps_cache );
+#endif
+   }
+   return *this;
+}
+
+mlkem_encapsulation_key& mlkem_encapsulation_key::operator=( const mlkem_encapsulation_key& other )
+{
+   if( this != &other )
+   {
+      _data = other._data;
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+      _pkey_cache.reset();
+      _pctx_encaps_cache.reset();
+#endif
+   }
+   return *this;
+}
+
 mlkem_encapsulation_key::mlkem_encapsulation_key( const std::vector<char>& data )
+   : _data( data )
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   , _pkey_cache( nullptr, EVP_PKEY_free )
+   , _pctx_encaps_cache( nullptr, EVP_PKEY_CTX_free )
+#endif
 {
    if ( data.size() != ML_KEM_1024_ENCAP_KEY_SIZE )
       FC_THROW_EXCEPTION( fc::exception,
                           "mlkem_encapsulation_key: size mismatch" );
-   _data = data;
 }
 
 mlkem_encapsulation_key::mlkem_encapsulation_key( const char* data, size_t size )
+   : _data( data, data + size )
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   , _pkey_cache( nullptr, EVP_PKEY_free )
+   , _pctx_encaps_cache( nullptr, EVP_PKEY_CTX_free )
+#endif
 {
    if ( size != ML_KEM_1024_ENCAP_KEY_SIZE )
       FC_THROW_EXCEPTION( fc::exception,
                           "mlkem_encapsulation_key: size mismatch" );
-   _data.assign( data, data + size );
 }
 
 const std::vector<char>& mlkem_encapsulation_key::data() const
@@ -331,7 +390,7 @@ void mlkem_encapsulation_key::_init_pkey_cache() const
                 _data.size()
         );
         if (pkey) {
-            _pkey_cache.reset(pkey, EVP_PKEY_free);
+            _pkey_cache.reset(pkey);
         }
     });
 }
@@ -350,7 +409,7 @@ void mlkem_encapsulation_key::_init_pctx_encaps() const
             EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(nullptr, pkey, nullptr);
             if (ctx) {
                 if (EVP_PKEY_encapsulate_init(ctx, nullptr) == 1) {
-                    _pctx_encaps_cache.reset(ctx, EVP_PKEY_CTX_free);
+                    _pctx_encaps_cache.reset(ctx);
                 } else {
                     EVP_PKEY_CTX_free(ctx);
                 }
@@ -371,7 +430,61 @@ EVP_PKEY_CTX* mlkem_encapsulation_key::_get_pctx_encaps() const
 // ---------------------------------------------------------------------------
 
 mlkem_decapsulation_key::mlkem_decapsulation_key()
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   : _pkey_cache( nullptr, EVP_PKEY_free )
+   , _pctx_decaps_cache( nullptr, EVP_PKEY_CTX_free )
+#endif
 {}
+
+mlkem_decapsulation_key::mlkem_decapsulation_key( mlkem_decapsulation_key&& other ) noexcept
+   : _data( std::move( other._data ) )
+   , _ek( std::move( other._ek ) )
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   , _pkey_cache( std::move( other._pkey_cache ) )
+   , _pkey_init_flag()
+   , _pctx_decaps_cache( std::move( other._pctx_decaps_cache ) )
+   , _pctx_decaps_init_flag()
+#endif
+{}
+
+mlkem_decapsulation_key::mlkem_decapsulation_key( const mlkem_decapsulation_key& other )
+   : _data( other._data )
+   , _ek( other._ek )
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   , _pkey_cache( nullptr, EVP_PKEY_free )
+   , _pkey_init_flag()
+   , _pctx_decaps_cache( nullptr, EVP_PKEY_CTX_free )
+   , _pctx_decaps_init_flag()
+#endif
+{}
+
+mlkem_decapsulation_key& mlkem_decapsulation_key::operator=( mlkem_decapsulation_key&& other ) noexcept
+{
+   if( this != &other )
+   {
+      _data = std::move( other._data );
+      _ek = std::move( other._ek );
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+      _pkey_cache = std::move( other._pkey_cache );
+      _pctx_decaps_cache = std::move( other._pctx_decaps_cache );
+#endif
+   }
+   return *this;
+}
+
+mlkem_decapsulation_key& mlkem_decapsulation_key::operator=( const mlkem_decapsulation_key& other )
+{
+   if( this != &other )
+   {
+      _data = other._data;
+      _ek = other._ek;
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+      _pkey_cache.reset();
+      _pctx_decaps_cache.reset();
+#endif
+   }
+   return *this;
+}
 
 mlkem_decapsulation_key mlkem_decapsulation_key::generate()
 {
@@ -465,7 +578,7 @@ void mlkem_decapsulation_key::_init_pkey_cache() const
                 _data.size()
         );
         if (pkey) {
-            _pkey_cache.reset(pkey, EVP_PKEY_free);
+            _pkey_cache.reset(pkey);
         }
     });
 }
@@ -484,7 +597,7 @@ void mlkem_decapsulation_key::_init_pctx_decaps() const
             EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(nullptr, pkey, nullptr);
             if (ctx) {
                 if (EVP_PKEY_decapsulate_init(ctx, nullptr) == 1) {
-                    _pctx_decaps_cache.reset(ctx, EVP_PKEY_CTX_free);
+                    _pctx_decaps_cache.reset(ctx);
                 } else {
                     EVP_PKEY_CTX_free(ctx);
                 }

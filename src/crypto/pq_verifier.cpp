@@ -2,6 +2,7 @@
 #include <fc/crypto/sha256.hpp>
 #include <fc/log/logger.hpp>
 #include <openssl/evp.h>
+#include <mutex>
 
 namespace fc {
 
@@ -11,12 +12,32 @@ namespace fc {
 
 namespace detail {
 
+static std::mutex fault_mutex;
+static fault_kind current_fault = fault_kind::none;
+
+void inject_fault( fault_kind f )
+{
+   std::lock_guard<std::mutex> lock( fault_mutex );
+   current_fault = f;
+}
+
+fault_kind get_current_fault()
+{
+   std::lock_guard<std::mutex> lock( fault_mutex );
+   return current_fault;
+}
+
 // Primary backend: OpenSSL EVP ML-DSA-87 verify.
 inline bool primary_backend_verify(
    const mldsa87_public_key& pk,
    const std::vector<char>&  message,
    const std::vector<char>&  signature )
 {
+   // Apply fault injection if configured
+   fault_kind f = get_current_fault();
+   if( f == fault_kind::force_both_failure )
+      return false;
+
    return mldsa87_verify( pk, message, signature );
 }
 
@@ -29,6 +50,13 @@ inline bool secondary_backend_verify(
    const std::vector<char>&  message,
    const std::vector<char>&  signature )
 {
+   // Apply fault injection if configured
+   fault_kind f = get_current_fault();
+   if( f == fault_kind::force_secondary_failure )
+      return false;
+   if( f == fault_kind::force_secondary_success )
+      return true;
+
    // Verify using liboqs ML-DSA-87 (truly independent implementation)
    OQS_SIG* sig = OQS_SIG_new( OQS_SIG_alg_ml_dsa_87 );
    if( !sig )
@@ -53,6 +81,13 @@ inline bool secondary_backend_verify(
    const std::vector<char>&  message,
    const std::vector<char>&  signature )
 {
+   // Apply fault injection if configured
+   fault_kind f = get_current_fault();
+   if( f == fault_kind::force_secondary_failure )
+      return false;
+   if( f == fault_kind::force_secondary_success )
+      return true;
+
    return aws_lc_mldsa87_verify( pk, message, signature );
 }
 
@@ -75,6 +110,13 @@ inline bool secondary_backend_verify(
    const std::vector<char>&  message,
    const std::vector<char>&  signature )
 {
+   // Apply fault injection if configured
+   fault_kind f = get_current_fault();
+   if( f == fault_kind::force_secondary_failure )
+      return false;
+   if( f == fault_kind::force_secondary_success )
+      return true;
+
    // Independent input validation (separate from primary backend).
    if ( signature.size() != ML_DSA_87_SIGNATURE_SIZE )
       return false;

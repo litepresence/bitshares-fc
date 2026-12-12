@@ -494,7 +494,55 @@ mldsa87_public_key mldsa87_public_key::from_base58( const std::string& s )
 // ---------------------------------------------------------------------------
 
 mldsa87_private_key::mldsa87_private_key()
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   : _pkey_cache( nullptr, EVP_PKEY_free )
+#endif
 {}
+
+mldsa87_private_key::mldsa87_private_key( mldsa87_private_key&& other ) noexcept
+   : _data( std::move( other._data ) )
+   , _pk_data( std::move( other._pk_data ) )
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   , _pkey_cache( std::move( other._pkey_cache ) )
+   , _pkey_init_flag()
+#endif
+{}
+
+mldsa87_private_key::mldsa87_private_key( const mldsa87_private_key& other )
+   : _data( other._data )
+   , _pk_data( other._pk_data )
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+   , _pkey_cache( nullptr, EVP_PKEY_free )
+   , _pkey_init_flag()
+#endif
+{}
+
+mldsa87_private_key& mldsa87_private_key::operator=( mldsa87_private_key&& other ) noexcept
+{
+   if( this != &other )
+   {
+      _data = std::move( other._data );
+      _pk_data = std::move( other._pk_data );
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+      _pkey_cache = std::move( other._pkey_cache );
+      // _pkey_init_flag is not assignable; leave as-is
+#endif
+   }
+   return *this;
+}
+
+mldsa87_private_key& mldsa87_private_key::operator=( const mldsa87_private_key& other )
+{
+   if( this != &other )
+   {
+      _data = other._data;
+      _pk_data = other._pk_data;
+#if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
+      _pkey_cache.reset();
+#endif
+   }
+   return *this;
+}
 
 #if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
 void mldsa87_private_key::_init_pkey_cache() const
@@ -511,7 +559,7 @@ void mldsa87_private_key::_init_pkey_cache() const
                 _data.size()
         );
         if (pkey) {
-            _pkey_cache.reset(pkey, EVP_PKEY_free);
+            _pkey_cache.reset(pkey);
         }
     });
 }

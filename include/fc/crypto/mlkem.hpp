@@ -3,6 +3,8 @@
 #include <fc/string.hpp>
 #include <fc/io/raw_fwd.hpp>
 #include <fc/crypto/base58.hpp>
+#include <openssl/evp.h>
+#include <mutex>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -38,6 +40,10 @@ class mlkem_encapsulation_key
       mlkem_encapsulation_key();
       explicit mlkem_encapsulation_key( const std::vector<char>& data ); // 1568 bytes
       explicit mlkem_encapsulation_key( const char* data, size_t size );
+      mlkem_encapsulation_key( const mlkem_encapsulation_key& other );
+      mlkem_encapsulation_key( mlkem_encapsulation_key&& other ) noexcept;
+      mlkem_encapsulation_key& operator=( const mlkem_encapsulation_key& other );
+      mlkem_encapsulation_key& operator=( mlkem_encapsulation_key&& other ) noexcept;
 
       const std::vector<char>& data() const;
       size_t                   data_size() const { return ML_KEM_1024_ENCAP_KEY_SIZE; }
@@ -74,6 +80,10 @@ class mlkem_decapsulation_key
 {
    public:
       mlkem_decapsulation_key();
+      mlkem_decapsulation_key( const mlkem_decapsulation_key& other );
+      mlkem_decapsulation_key( mlkem_decapsulation_key&& other ) noexcept;
+      mlkem_decapsulation_key& operator=( const mlkem_decapsulation_key& other );
+      mlkem_decapsulation_key& operator=( mlkem_decapsulation_key&& other ) noexcept;
       static mlkem_decapsulation_key generate();                                                // from OS entropy
       static mlkem_decapsulation_key from_seed( const std::array<unsigned char, 64>& seed );  // deterministic
       static mlkem_decapsulation_key from_data( const std::vector<char>& dk );                 // 3168-byte dk, FIPS 203 layout: dkPKE||ek||H(ek)||z

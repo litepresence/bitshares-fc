@@ -3,6 +3,8 @@
 #include <fc/string.hpp>
 #include <fc/io/raw_fwd.hpp>
 #include <fc/crypto/base58.hpp>
+#include <openssl/evp.h>
+#include <mutex>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -58,6 +60,10 @@ class mldsa87_private_key
 {
    public:
       mldsa87_private_key();
+      mldsa87_private_key( const mldsa87_private_key& other );
+      mldsa87_private_key( mldsa87_private_key&& other ) noexcept;
+      mldsa87_private_key& operator=( const mldsa87_private_key& other );
+      mldsa87_private_key& operator=( mldsa87_private_key&& other ) noexcept;
       static mldsa87_private_key generate();                                                  // hedged keygen from OS entropy
       static mldsa87_private_key from_seed( const std::array<unsigned char, 32>& seed );      // deterministic (FIPS 204)
 
