@@ -10,6 +10,21 @@ namespace fc
 {
 
 /**
+ * HKDF-SHA-384 (RFC 5869). Public wrapper so wallet/P2P code uses one
+ * implementation instead of hand-rolled HMAC loops.
+ *
+ * @param ikm        input keying material
+ * @param salt       non-secret salt (may be empty)
+ * @param info       domain-separation context (may be empty)
+ * @param output_len output length in bytes (<= 255 * 48)
+ */
+std::vector<char> hkdf_sha384(
+   const std::vector<char>& ikm,
+   const std::vector<char>& salt,
+   const std::vector<char>& info,
+   size_t                   output_len );
+
+/**
  * SP 800-56C / SP 800-227 hybrid key combiner.
  *
  * Concatenates a classical shared secret (secp256k1 ECDH or X25519) with a
@@ -65,5 +80,27 @@ std::vector<char> derive_p2p_session_key(
    const std::vector<char>& initiator_pub_key,
    const std::vector<char>& responder_pub_key,
    const std::vector<char>& transcript_hash );
+
+/**
+ * BSIP-138: Derive PQ keys from a brainkey via HKDF-SHA-384.
+ *
+ * mldsa_seed = HKDF-SHA384(ikm=brainkey_bytes, salt=chain_id, info=role_info, L=32)
+ * mlkem_seed = HKDF-SHA384(ikm=brainkey_bytes, salt=chain_id, info=role_info, L=64)
+ * role_info = 'BTS-PQ-v1' || varuint(account_index) || role
+ *
+ * @param brainkey_bytes  Brainkey bytes (SHA-256 of the brainkey string)
+ * @param chain_id        Chain ID bytes (32 bytes)
+ * @param account_index   Account index (varuint encoded)
+ * @param role            Role string: "owner", "active", "memo"
+ * @param mldsa_seed_out  Output buffer for ML-DSA-87 seed (32 bytes)
+ * @param mlkem_seed_out  Output buffer for ML-KEM-1024 seed (64 bytes)
+ */
+void derive_pq_keys_from_brainkey(
+   const std::vector<char>& brainkey_bytes,
+   const std::vector<char>& chain_id,
+   uint32_t                 account_index,
+   const std::string&       role,
+   std::vector<char>&       mldsa_seed_out,
+   std::vector<char>&       mlkem_seed_out );
 
 } // namespace fc

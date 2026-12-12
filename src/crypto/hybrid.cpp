@@ -19,14 +19,86 @@ namespace fc {
 
 namespace detail {
 
-// HKDF-SHA-384 extract-and-derive to output_len bytes (max 48).
-inline std::vector<char> hkdf_sha384_derive(
+std::vector<char> hkdf_sha384_derive(
    const std::vector<char>& ikm,
    const std::vector<char>& salt,
    const std::vector<char>& info,
-   size_t                   output_len );
+   size_t                   output_len )
+{
+   // RFC 5869 allows up to 255 * HashLen bytes of output.
+   if (output_len > 48 * 255) {
+       FC_THROW_EXCEPTION(fc::exception, "hkdf_sha384_derive: output_len exceeds HKDF-SHA-384 maximum (12240 bytes)");
+   }
+
+   // Use OpenSSL's built-in HKDF (constant-time) via EVP_KDF API
+   EVP_KDF* kdf = EVP_KDF_fetch(nullptr, "HKDF", nullptr);
+   if (!kdf) {
+       FC_THROW_EXCEPTION(fc::exception, "hkdf_sha384_derive: cannot fetch HKDF KDF");
+   }
+
+   std::unique_ptr<EVP_KDF_CTX, decltype(&EVP_KDF_CTX_free)> kctx(
+       EVP_KDF_CTX_new(kdf), EVP_KDF_CTX_free);
+   EVP_KDF_free(kdf);
+   
+   if (!kctx) {
+       FC_THROW_EXCEPTION(fc::exception, "hkdf_sha384_derive: cannot create HKDF context");
+   }
+
+   // Set parameters using OSSL_PARAM
+   OSSL_PARAM params[5];
+   int param_idx = 0;
+   
+   // Set digest to SHA-384
+   params[param_idx++] = OSSL_PARAM_construct_utf8_string(
+       OSSL_KDF_PARAM_DIGEST, const_cast<char*>("SHA384"), 0);
+   
+   // Set IKM (input keying material) - this is the "key" parameter
+   params[param_idx++] = OSSL_PARAM_construct_octet_string(
+       OSSL_KDF_PARAM_KEY,
+       const_cast<unsigned char*>(reinterpret_cast<const unsigned char*>(ikm.data())),
+       ikm.size());
+   
+   // Set salt (can be empty)
+   if (!salt.empty()) {
+       params[param_idx++] = OSSL_PARAM_construct_octet_string(
+           OSSL_KDF_PARAM_SALT,
+           const_cast<unsigned char*>(reinterpret_cast<const unsigned char*>(salt.data())),
+           salt.size());
+   }
+   
+   // Set info
+   if (!info.empty()) {
+       params[param_idx++] = OSSL_PARAM_construct_octet_string(
+           OSSL_KDF_PARAM_INFO,
+           const_cast<unsigned char*>(reinterpret_cast<const unsigned char*>(info.data())),
+           info.size());
+   }
+   
+   params[param_idx] = OSSL_PARAM_construct_end();
+
+   if (EVP_KDF_CTX_set_params(kctx.get(), params) != 1) {
+       FC_THROW_EXCEPTION(fc::exception, "hkdf_sha384_derive: failed to set HKDF parameters");
+   }
+
+   std::vector<char> output(output_len);
+   // Output length is passed directly to EVP_KDF_derive
+   if (EVP_KDF_derive(kctx.get(), reinterpret_cast<unsigned char*>(output.data()), output_len, nullptr) != 1) {
+       FC_THROW_EXCEPTION(fc::exception, "hkdf_sha384_derive: HKDF derivation failed");
+   }
+
+   return output;
+}
 
 } // namespace detail
+
+std::vector<char> hkdf_sha384(
+   const std::vector<char>& ikm,
+   const std::vector<char>& salt,
+   const std::vector<char>& info,
+   size_t                   output_len )
+{
+   return detail::hkdf_sha384_derive( ikm, salt, info, output_len );
+}
 
 std::vector<char> hybrid_sp800_56c_combine(
    const std::vector<char>& classical_secret,
@@ -46,24 +118,15 @@ std::vector<char> hybrid_sp800_56c_combine(
    ikm.insert( ikm.end(), classical_secret.begin(), classical_secret.end() );
    ikm.insert( ikm.end(), pq_secret.begin(), pq_secret.end() );
 
-   // Per Spec §5.2 S-5 and SP 800-56C, bind public keys/ciphertexts into
-   // the HKDF info by hashing context || party_u_info || party_v_info.
-   EVP_MD_CTX* md = EVP_MD_CTX_new();
-   if( !md )
-      FC_THROW_EXCEPTION( fc::exception, "hybrid_sp800_56c_combine: cannot create context digest" );
-   unsigned char info_digest[48];
-   unsigned int info_len = 0;
-   bool ok = EVP_DigestInit_ex( md, EVP_sha384(), nullptr ) == 1;
-   ok = ok && EVP_DigestUpdate( md, context.data(), context.size() ) == 1;
-   ok = ok && EVP_DigestUpdate( md, party_u_info.data(), party_u_info.size() ) == 1;
-   ok = ok && EVP_DigestUpdate( md, party_v_info.data(), party_v_info.size() ) == 1;
-   ok = ok && EVP_DigestFinal_ex( md, info_digest, &info_len ) == 1;
-   EVP_MD_CTX_free( md );
-   if( !ok || info_len != sizeof(info_digest) )
-      FC_THROW_EXCEPTION( fc::exception, "hybrid_sp800_56c_combine: info digest failed" );
-
-   std::vector<char> info( reinterpret_cast<char*>( info_digest ),
-                           reinterpret_cast<char*>( info_digest ) + info_len );
+   // Per Spec §5.2 S-5, the context parameter already binds public keys and
+   // ciphertexts (computed by the caller as SHA-384(prefix || sender_ek ||
+   // recipient_ek || kem_ct)). Use it directly as HKDF info without a
+   // pre-hash, matching Python/JS implementations.
+   std::vector<char> info;
+   info.reserve( context.size() + party_u_info.size() + party_v_info.size() );
+   info.insert( info.end(), context.begin(), context.end() );
+   info.insert( info.end(), party_u_info.begin(), party_u_info.end() );
+   info.insert( info.end(), party_v_info.begin(), party_v_info.end() );
 
    return detail::hkdf_sha384_derive( ikm, /*salt=*/{}, info, output_len );
 }
@@ -93,109 +156,6 @@ std::vector<char> derive_memo_shared_secret(
                                     {}, // party_v_info - bound via context in caller
                                     32 ); // AES-256-GCM key length
 }
-
-namespace detail {
-
-// SHA-384 digest of data.
-static std::vector<unsigned char> sha384_digest( const unsigned char* data, size_t len )
-{
-   unsigned char md[ EVP_MAX_MD_SIZE ];
-   unsigned int  md_len = 0;
-   EVP_MD_CTX* ctx = EVP_MD_CTX_new();
-   EVP_DigestInit_ex( ctx, EVP_sha384(), nullptr );
-   EVP_DigestUpdate( ctx, data, len );
-   EVP_DigestFinal_ex( ctx, md, &md_len );
-   EVP_MD_CTX_free( ctx );
-   return std::vector<unsigned char>( md, md + md_len );
-}
-
-// HMAC-SHA-384(K, m) = SHA-384((K' ^ opad) || SHA-384((K' ^ ipad) || m))
-static std::vector<unsigned char> hmac_sha384( const unsigned char* key, size_t key_len,
-                                                const unsigned char* data, size_t data_len )
-{
-   const size_t block_size = 128; // SHA-384 block size
-   unsigned char k_padded[ block_size ] = { 0 };
-   if ( key_len > block_size )
-   {
-      auto hashed = sha384_digest( key, key_len );
-      memcpy( k_padded, hashed.data(), hashed.size() );
-   }
-   else
-   {
-      memcpy( k_padded, key, key_len );
-   }
-
-   unsigned char ipad_key[ block_size ];
-   unsigned char opad_key[ block_size ];
-   for ( size_t i = 0; i < block_size; ++i )
-   {
-      ipad_key[ i ] = k_padded[ i ] ^ 0x36;
-      opad_key[ i ] = k_padded[ i ] ^ 0x5c;
-   }
-
-   // inner = SHA-384( ipad_key || data )
-   EVP_MD_CTX* ctx = EVP_MD_CTX_new();
-   EVP_DigestInit_ex( ctx, EVP_sha384(), nullptr );
-   EVP_DigestUpdate( ctx, ipad_key, block_size );
-   EVP_DigestUpdate( ctx, data, data_len );
-   unsigned char inner_md[ EVP_MAX_MD_SIZE ];
-   unsigned int  inner_len = 0;
-   EVP_DigestFinal_ex( ctx, inner_md, &inner_len );
-   EVP_MD_CTX_free( ctx );
-
-   // outer = SHA-384( opad_key || inner )
-   ctx = EVP_MD_CTX_new();
-   EVP_DigestInit_ex( ctx, EVP_sha384(), nullptr );
-   EVP_DigestUpdate( ctx, opad_key, block_size );
-   EVP_DigestUpdate( ctx, inner_md, inner_len );
-   unsigned char outer_md[ EVP_MAX_MD_SIZE ];
-   unsigned int  outer_len = 0;
-   EVP_DigestFinal_ex( ctx, outer_md, &outer_len );
-   EVP_MD_CTX_free( ctx );
-
-   return std::vector<unsigned char>( outer_md, outer_md + outer_len );
-}
-
-std::vector<char> hkdf_sha384_derive(
-   const std::vector<char>& ikm,
-   const std::vector<char>& salt,
-   const std::vector<char>& info,
-   size_t                   output_len )
-{
-   const size_t hash_len = 48; // SHA-384
-   std::vector<char> prk;
-
-   // Extract: PRK = HMAC-SHA-384( salt || ikm )
-   auto prk_bytes = hmac_sha384(
-      salt.empty() ? nullptr : reinterpret_cast<const unsigned char*>( salt.data() ),
-      salt.empty() ? 0 : salt.size(),
-      reinterpret_cast<const unsigned char*>( ikm.data() ), ikm.size() );
-   prk.assign( prk_bytes.begin(), prk_bytes.end() );
-
-   // Expand: T = PRK; T_i = HMAC-SHA-384( PRK, T_{i-1} || info || i )
-   std::vector<char> output;
-   std::vector<char> t;
-   unsigned char counter = 1;
-   while ( output.size() < output_len )
-   {
-      std::vector<unsigned char> t_input;
-      t_input.reserve( t.size() + info.size() + 1 );
-      t_input.insert( t_input.end(), t.begin(), t.end() );
-      t_input.insert( t_input.end(), info.begin(), info.end() );
-      t_input.push_back( counter );
-
-      auto t_bytes = hmac_sha384(
-         reinterpret_cast<const unsigned char*>( prk.data() ), prk.size(),
-         t_input.data(), t_input.size() );
-      t.assign( t_bytes.begin(), t_bytes.end() );
-      output.insert( output.end(), t.begin(), t.end() );
-      ++counter;
-   }
-   output.resize( output_len );
-   return output;
-}
-
-} // namespace detail
 
 //------------------------------------------------------------------------------
 // P2P Bidirectional KEM Key Derivation
@@ -240,6 +200,40 @@ std::vector<char> derive_p2p_session_key(
 
    // Use HKDF-SHA-384 with transcript hash as salt
    return detail::hkdf_sha384_derive( ikm, transcript_hash, info, 32 );
+}
+
+void derive_pq_keys_from_brainkey(
+   const std::vector<char>& brainkey_bytes,
+   const std::vector<char>& chain_id,
+   uint32_t                 account_index,
+   const std::string&       role,
+   std::vector<char>&       mldsa_seed_out,
+   std::vector<char>&       mlkem_seed_out )
+{
+   // Build role_info = 'BTS-PQ-v1' || varuint(account_index) || role
+   std::vector<char> role_info;
+   const char prefix[] = "BTS-PQ-v1";
+   role_info.insert( role_info.end(), prefix, prefix + sizeof(prefix) - 1 );
+
+   // Encode account_index as varuint (LEB128)
+   uint32_t idx = account_index;
+   do
+   {
+      uint8_t byte = idx & 0x7F;
+      idx >>= 7;
+      if ( idx != 0 )
+         byte |= 0x80;
+      role_info.push_back( static_cast<char>( byte ) );
+   } while ( idx != 0 );
+
+   // Append role string
+   role_info.insert( role_info.end(), role.begin(), role.end() );
+
+   // Derive ML-DSA-87 seed: HKDF-SHA384(ikm=brainkey, salt=chain_id, info=role_info, L=32)
+   mldsa_seed_out = detail::hkdf_sha384_derive( brainkey_bytes, chain_id, role_info, 32 );
+
+   // Derive ML-KEM-1024 seed: HKDF-SHA384(ikm=brainkey, salt=chain_id, info=role_info, L=64)
+   mlkem_seed_out = detail::hkdf_sha384_derive( brainkey_bytes, chain_id, role_info, 64 );
 }
 
 } // namespace fc
