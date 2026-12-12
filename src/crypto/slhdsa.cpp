@@ -8,6 +8,10 @@
 #include <ctime>
 #include <memory>
 
+#ifndef FC_PQ_SLHDSA_AGILITY
+#  error "SLH-DSA is a crypto-agility slot only. Build with -DFC_PQ_SLHDSA_AGILITY=ON to include slhdsa.cpp."
+#endif
+
 namespace fc {
 
 #if !defined(FC_PQ_BACKEND_OPENSSL) && !defined(FC_PQ_BACKEND_AWSLC) && !defined(FC_PQ_BACKEND_LIBOQS)
@@ -100,15 +104,80 @@ inline bool              aws_lc_slhdsa_verify( slhdsa_variant v,
 
 #if defined(FC_PQ_BACKEND_LIBOQS)
 // liboqs OQS_SIG_sphincs*.
-inline bool liboqs_slhdsa_available( slhdsa_variant v );
+// Must wrap in extern "C" to prevent C++ name mangling inside fc::detail namespace
+extern "C" {
+#include <oqs/sig_sphincs.h>
+}
+
+inline bool liboqs_slhdsa_available( slhdsa_variant v )
+{
+   if ( v == slhdsa_variant::slhdsa_128s )
+      return OQS_SIG_sphincs_sha2_128s_simple_new() != nullptr;
+   else if ( v == slhdsa_variant::slhdsa_256s )
+      return OQS_SIG_sphincs_sha2_256s_simple_new() != nullptr;
+   return false;
+}
+
 inline std::vector<char> liboqs_slhdsa_sign( slhdsa_variant v,
                                               const std::vector<char>& sk,
                                               const std::vector<char>& msg,
-                                              size_t& context_slot );
-inline bool              liboqs_slhdsa_verify( slhdsa_variant v,
-                                                 const std::vector<char>& pk,
-                                                 const std::vector<char>& msg,
-                                                 const std::vector<char>& sig );
+                                              size_t& context_slot )
+{
+   context_slot = 0; // liboqs doesn't use context slot for SPHINCS+
+   
+   if ( v == slhdsa_variant::slhdsa_128s )
+   {
+      std::vector<char> sig( OQS_SIG_sphincs_sha2_128s_simple_length_signature );
+      size_t sig_len = 0;
+      OQS_STATUS rc = OQS_SIG_sphincs_sha2_128s_simple_sign(
+          reinterpret_cast<uint8_t*>( sig.data() ), &sig_len,
+          reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
+          reinterpret_cast<const uint8_t*>( sk.data() ) );
+      if ( rc != OQS_SUCCESS )
+         FC_THROW_EXCEPTION( fc::exception, "liboqs SLH-DSA-128s signing failed" );
+      sig.resize( sig_len );
+      return sig;
+   }
+   else if ( v == slhdsa_variant::slhdsa_256s )
+   {
+      std::vector<char> sig( OQS_SIG_sphincs_sha2_256s_simple_length_signature );
+      size_t sig_len = 0;
+      OQS_STATUS rc = OQS_SIG_sphincs_sha2_256s_simple_sign(
+          reinterpret_cast<uint8_t*>( sig.data() ), &sig_len,
+          reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
+          reinterpret_cast<const uint8_t*>( sk.data() ) );
+      if ( rc != OQS_SUCCESS )
+         FC_THROW_EXCEPTION( fc::exception, "liboqs SLH-DSA-256s signing failed" );
+      sig.resize( sig_len );
+      return sig;
+   }
+   FC_THROW_EXCEPTION( fc::exception, "Unsupported SLH-DSA variant" );
+   return {};
+}
+
+inline bool liboqs_slhdsa_verify( slhdsa_variant v,
+                                   const std::vector<char>& pk,
+                                   const std::vector<char>& msg,
+                                   const std::vector<char>& sig )
+{
+   if ( v == slhdsa_variant::slhdsa_128s )
+   {
+      OQS_STATUS rc = OQS_SIG_sphincs_sha2_128s_simple_verify(
+          reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
+          reinterpret_cast<const uint8_t*>( sig.data() ), sig.size(),
+          reinterpret_cast<const uint8_t*>( pk.data() ) );
+      return rc == OQS_SUCCESS;
+   }
+   else if ( v == slhdsa_variant::slhdsa_256s )
+   {
+      OQS_STATUS rc = OQS_SIG_sphincs_sha2_256s_simple_verify(
+          reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
+          reinterpret_cast<const uint8_t*>( sig.data() ), sig.size(),
+          reinterpret_cast<const uint8_t*>( pk.data() ) );
+      return rc == OQS_SUCCESS;
+   }
+   return false;
+}
 #endif
 
 } // namespace detail

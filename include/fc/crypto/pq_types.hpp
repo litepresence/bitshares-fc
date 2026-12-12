@@ -17,6 +17,14 @@ namespace fc
 // (Section 3.1). 65 + 4627 = 4692 bytes.
 constexpr size_t HYBRID_SIGNATURE_SIZE = 4692;
 
+// PQ-WIF prefix for PQ private key serialization (e.g., "PQ-WIF:base58data").
+// Used consistently across witness plugin, wallet, and wallet_voting.
+constexpr const char* PQ_WIF_PREFIX = "PQ-WIF:";
+
+// Error message for malformed PQ private keys.
+constexpr const char* PQ_INVALID_KEY_FORMAT =
+    "Invalid PQ private key format. Expected PQ-WIF:base58data format or native FC variant.";
+
 /**
  * Hybrid signature carrying both a classical secp256k1 signature and an
  * ML-DSA-87 signature. Data layout: [65-byte compact sig][4627-byte ML-DSA sig].

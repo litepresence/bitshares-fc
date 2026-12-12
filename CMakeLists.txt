@@ -1,10 +1,10 @@
 #
 # Defines fc library target.
 
-CMAKE_MINIMUM_REQUIRED( VERSION 3.2 FATAL_ERROR )
+CMAKE_MINIMUM_REQUIRED( VERSION 3.16 FATAL_ERROR )
 PROJECT( fc )
 
-set( CMAKE_CXX_STANDARD 14 )
+set( CMAKE_CXX_STANDARD 20 )
 SET( CMAKE_CXX_STANDARD_REQUIRED ON )
 
 if( "${CMAKE_CXX_COMPILER_ID}" MATCHES "^(Apple)?Clang|GNU$" )
@@ -170,6 +170,7 @@ set( fc_sources
      src/crypto/hash160.cpp
      src/crypto/sha256.cpp
      src/crypto/sha224.cpp
+     src/crypto/sha384.cpp
      src/crypto/sha512.cpp
      src/crypto/elliptic_common.cpp
      src/crypto/elliptic_impl_priv.cpp
@@ -177,10 +178,15 @@ set( fc_sources
      src/crypto/rand.cpp
      src/crypto/mldsa.cpp
      src/crypto/mlkem.cpp
-     src/crypto/slhdsa.cpp
      src/crypto/hybrid.cpp
      src/crypto/aes_gcm.cpp
      src/crypto/argon2id.cpp
+     vendor/argon2/src/argon2.c
+     vendor/argon2/src/core.c
+     vendor/argon2/src/encoding.c
+     vendor/argon2/src/thread.c
+     vendor/argon2/src/ref.c
+     vendor/argon2/src/blake2/blake2b.c
      src/crypto/pq_types.cpp
      src/crypto/pq_verifier.cpp
      src/io/pq_format.cpp
@@ -194,6 +200,10 @@ set( fc_sources
      src/network/url.cpp
      src/compress/zlib.cpp
      )
+
+if( FC_PQ_SLHDSA_AGILITY )
+  list(APPEND fc_sources src/crypto/slhdsa.cpp)
+endif()
 
 file( GLOB_RECURSE fc_headers ${CMAKE_CURRENT_SOURCE_DIR} *.hpp *.h )
 
@@ -293,17 +303,69 @@ if( LOG_LONG_API )
   SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DLOG_LONG_API -DLOG_LONG_API_MAX_MS=${LOG_LONG_API_MAX_MS} -DLOG_LONG_API_WARN_MS=${LOG_LONG_API_WARN_MS}" )
 endif()
 
-OPTION( FC_PQ_IMPL "PQ crypto backend: openssl, aws-lc, liboqs" openssl )
+OPTION( FC_PQ_IMPL "PQ crypto backend: liboqs (default, constant-time), openssl, aws-lc" liboqs )
+OPTION( FC_PQ_REQUIRE_DUAL_VERIFIER "Require dual verifier for consensus (fail if not available)" ON )
+OPTION( FC_PQ_SLHDSA_AGILITY "SLH-DSA as crypto-agility slot only; excluded from default consensus build" OFF )
 MESSAGE( STATUS "FC_PQ_IMPL: ${FC_PQ_IMPL}" )
+MESSAGE( STATUS "FC_PQ_REQUIRE_DUAL_VERIFIER: ${FC_PQ_REQUIRE_DUAL_VERIFIER}" )
+MESSAGE( STATUS "FC_PQ_SLHDSA_AGILITY: ${FC_PQ_SLHDSA_AGILITY}" )
+
+if( FC_PQ_REQUIRE_DUAL_VERIFIER )
+  SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_REQUIRE_DUAL_VERIFIER" )
+  SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_REQUIRE_DUAL_VERIFIER" )
+endif()
+
+if( FC_PQ_SLHDSA_AGILITY )
+  SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_SLHDSA_AGILITY" )
+  SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_SLHDSA_AGILITY" )
+endif()
+
+# Boost version floor for BTS-PQ-1 (must match parent CMakeLists.txt)
+if(Boost_VERSION VERSION_LESS 1.83)
+  message(FATAL_ERROR "Boost version must be at least 1.83 for BTS-PQ-1 (found ${Boost_VERSION}).")
+endif()
+message(STATUS "Boost version: ${Boost_VERSION} (floor 1.83 for BTS-PQ-1)")
+
 if( FC_PQ_IMPL STREQUAL "openssl" )
+  find_package(OpenSSL 3.5 REQUIRED)
+  message(STATUS "OpenSSL version: ${OPENSSL_VERSION}")
   SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_OPENSSL" )
   SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_OPENSSL" )
+  
+  # Also find liboqs for dual verification if requested
+  if( FC_PQ_REQUIRE_DUAL_VERIFIER )
+    set( OQS_ROOT_DIR "/workspace/tooling/liboqs_install" )
+    find_path( OQS_INCLUDE_DIR oqs/oqsconfig.h PATHS ${OQS_ROOT_DIR}/include )
+    find_library( OQS_LIBRARY oqs PATHS ${OQS_ROOT_DIR}/lib )
+    if( OQS_INCLUDE_DIR AND OQS_LIBRARY )
+      message(STATUS "liboqs found for dual verification (at ${OQS_ROOT_DIR})")
+      SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+      SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+    else()
+      message(WARNING "liboqs not found for dual verification; secondary backend will use OpenSSL independent path")
+    endif()
+  endif()
 elseif( FC_PQ_IMPL STREQUAL "aws-lc" )
+  find_package(AWSLC REQUIRED)
+  message(STATUS "AWS-LC backend selected")
   SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_AWSLC" )
   SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_AWSLC" )
 elseif( FC_PQ_IMPL STREQUAL "liboqs" )
-  SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
-  SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+  # Look for liboqs in local install path
+  set( OQS_ROOT_DIR "/workspace/tooling/liboqs_install" )
+  find_path( OQS_INCLUDE_DIR oqs/oqsconfig.h PATHS ${OQS_ROOT_DIR}/include )
+  find_library( OQS_LIBRARY oqs PATHS ${OQS_ROOT_DIR}/lib )
+  if( OQS_INCLUDE_DIR AND OQS_LIBRARY )
+    message(STATUS "liboqs backend selected (found at ${OQS_ROOT_DIR})")
+    SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+    SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+  else()
+    # Try system-wide
+    find_package(oqs REQUIRED)
+    message(STATUS "liboqs backend selected (system)")
+    SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+    SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+  endif()
 else()
   MESSAGE( FATAL_ERROR "Unknown FC_PQ_IMPL: ${FC_PQ_IMPL}" )
 endif()
@@ -317,7 +379,14 @@ target_include_directories(fc
 
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/vendor/secp256k1-zkp
+    ${CMAKE_CURRENT_SOURCE_DIR}/vendor/argon2/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/vendor/argon2/src
   )
+
+# Add liboqs include path when using liboqs backend or for dual verification
+if( (FC_PQ_IMPL STREQUAL "liboqs" OR FC_PQ_REQUIRE_DUAL_VERIFIER) AND OQS_INCLUDE_DIR )
+  target_include_directories(fc PRIVATE ${OQS_INCLUDE_DIR})
+endif()
 
 IF(NOT WIN32)
   set(LINK_USR_LOCAL_LIB -L/usr/local/lib)
@@ -325,6 +394,11 @@ ENDIF()
 target_link_libraries( fc PUBLIC ${LINK_USR_LOCAL_LIB}  ${OPENSSL_LIBRARIES} ${ZLIB_LIBRARIES} ${Boost_LIBRARIES}
                                  ${PLATFORM_SPECIFIC_LIBS} ${RPCRT4} ${CMAKE_DL_LIBS} ${rt_library}
                                  ${editline_libraries} secp256k1 ${CMAKE_REQUIRED_LIBRARIES} )
+
+# Link liboqs when using liboqs backend or for dual verification
+if( (FC_PQ_IMPL STREQUAL "liboqs" OR FC_PQ_REQUIRE_DUAL_VERIFIER) AND OQS_LIBRARY )
+  target_link_libraries( fc PRIVATE ${OQS_LIBRARY} )
+endif()
 
 if(WIN32 AND MSVC)
     set_source_files_properties( src/network/http/websocket.cpp PROPERTIES COMPILE_FLAGS "/bigobj" )
