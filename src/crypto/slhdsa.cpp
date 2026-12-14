@@ -3,6 +3,7 @@
 #include <fc/exception/exception.hpp>
 #include <fc/string.hpp>
 #include <openssl/evp.h>
+#include <openssl/provider.h>
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
@@ -100,6 +101,127 @@ inline bool              aws_lc_slhdsa_verify( slhdsa_variant v,
                                                  const std::vector<char>& pk,
                                                  const std::vector<char>& msg,
                                                  const std::vector<char>& sig );
+
+inline bool aws_lc_slhdsa_available( slhdsa_variant v )
+{
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   if ( !awsllc )
+      return false;
+
+   const char* alg = nullptr;
+   switch ( v )
+   {
+   case slhdsa_variant::slhdsa_128s: alg = "SLH-DSA-SHA2-128s"; break;
+   case slhdsa_variant::slhdsa_256s: alg = "SLH-DSA-SHA2-256s"; break;
+   default: return false;
+   }
+
+   EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name( nullptr, alg, nullptr );
+   if ( !ctx )
+      return false;
+   EVP_PKEY_CTX_free( ctx );
+   return true;
+}
+
+inline std::vector<char> aws_lc_slhdsa_sign( slhdsa_variant v,
+                                              const std::vector<char>& sk,
+                                              const std::vector<char>& msg,
+                                              size_t& context_slot )
+{
+   (void)context_slot; // AWS-LC SLH-DSA does not use context slot
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   if ( !awsllc )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: AWS-LC provider not available" );
+
+   const char* alg = nullptr;
+   int type = 0;
+   switch ( v )
+   {
+   case slhdsa_variant::slhdsa_128s: alg = "SLH-DSA-SHA2-128s"; type = EVP_PKEY_SLH_DSA_SHA2_128S; break;
+   case slhdsa_variant::slhdsa_256s: alg = "SLH-DSA-SHA2-256s"; type = EVP_PKEY_SLH_DSA_SHA2_256S; break;
+   default: FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: unsupported variant" );
+   }
+
+   std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
+      EVP_PKEY_CTX_new_from_name( nullptr, alg, nullptr ), EVP_PKEY_CTX_free );
+   if ( !ctx )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: cannot create context" );
+
+   std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey(
+      EVP_PKEY_new_raw_private_key_ex( nullptr, nullptr, type,
+                                       reinterpret_cast<const unsigned char*>( sk.data() ), sk.size() ),
+      EVP_PKEY_free );
+   if ( !pkey )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: cannot import private key" );
+
+   EVP_MD_CTX* dctx = EVP_MD_CTX_new();
+   if ( !dctx )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: cannot create digest context" );
+
+   if ( EVP_DigestSignInit( dctx, nullptr, nullptr, nullptr, pkey.get() ) != 1 )
+   {
+      EVP_MD_CTX_free( dctx );
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: DigestSignInit failed" );
+   }
+
+   size_t sig_len = 0;
+   if ( EVP_DigestSign( dctx, nullptr, &sig_len,
+                        reinterpret_cast<const unsigned char*>( msg.data() ), msg.size() ) != 1 )
+   {
+      EVP_MD_CTX_free( dctx );
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: DigestSign length failed" );
+   }
+   std::vector<char> sig( sig_len );
+   if ( EVP_DigestSign( dctx, reinterpret_cast<unsigned char*>( sig.data() ), &sig_len,
+                        reinterpret_cast<const unsigned char*>( msg.data() ), msg.size() ) != 1 )
+   {
+      EVP_MD_CTX_free( dctx );
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: DigestSign failed" );
+   }
+   sig.resize( sig_len );
+   EVP_MD_CTX_free( dctx );
+   return sig;
+}
+
+inline bool aws_lc_slhdsa_verify( slhdsa_variant v,
+                                   const std::vector<char>& pk,
+                                   const std::vector<char>& msg,
+                                   const std::vector<char>& sig )
+{
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   if ( !awsllc )
+      return false;
+
+   int type = 0;
+   switch ( v )
+   {
+   case slhdsa_variant::slhdsa_128s: type = EVP_PKEY_SLH_DSA_SHA2_128S; break;
+   case slhdsa_variant::slhdsa_256s: type = EVP_PKEY_SLH_DSA_SHA2_256S; break;
+   default: return false;
+   }
+
+   EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key_ex( nullptr, nullptr, type,
+                                                    reinterpret_cast<const unsigned char*>( pk.data() ), pk.size() );
+   if ( !pkey )
+      return false;
+   EVP_MD_CTX* dctx = EVP_MD_CTX_new();
+   if ( !dctx )
+   {
+      EVP_PKEY_free( pkey );
+      return false;
+   }
+   if ( EVP_DigestVerifyInit( dctx, nullptr, nullptr, nullptr, pkey ) != 1 )
+   {
+      EVP_MD_CTX_free( dctx );
+      EVP_PKEY_free( pkey );
+      return false;
+   }
+   int rc = EVP_DigestVerify( dctx, reinterpret_cast<const unsigned char*>( sig.data() ), sig.size(),
+                               reinterpret_cast<const unsigned char*>( msg.data() ), msg.size() );
+   EVP_MD_CTX_free( dctx );
+   EVP_PKEY_free( pkey );
+   return rc == 1;
+}
 #endif
 
 #if defined(FC_PQ_BACKEND_LIBOQS)

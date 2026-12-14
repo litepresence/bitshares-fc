@@ -6,6 +6,7 @@
 #include <openssl/evp.h>
 #include <openssl/core_names.h>
 #include <openssl/params.h>
+#include <openssl/provider.h>
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
@@ -206,12 +207,153 @@ inline std::array<unsigned char,32> openssl_mlkem1024_decaps(
 
 #if defined(FC_PQ_BACKEND_AWSLC)
 // AWS-LC native ML-KEM-1024.
-inline bool aws_lc_mlkem1024_available();
-inline std::pair<std::vector<char>, std::vector<char>> aws_lc_mlkem1024_keypair();
+inline bool aws_lc_mlkem1024_available()
+{
+   // Load AWS-LC provider for independence from OpenSSL's default provider.
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   if ( !awsllc )
+      return false;
+
+   EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name( nullptr, "ML-KEM-1024", nullptr );
+   if ( !ctx )
+      return false;
+   EVP_PKEY_CTX_free( ctx );
+   return true;
+}
+
+inline std::pair<std::vector<char>, std::vector<char>> aws_lc_mlkem1024_keypair()
+{
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   if ( !awsllc )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_keypair: AWS-LC provider not available" );
+
+   std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
+      EVP_PKEY_CTX_new_from_name( nullptr, "ML-KEM-1024", nullptr ), EVP_PKEY_CTX_free );
+   if ( !ctx )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_keypair: cannot create ML-KEM-1024 context" );
+   if ( EVP_PKEY_keygen_init( ctx.get() ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_keypair: keygen_init failed" );
+
+   EVP_PKEY* raw = nullptr;
+   if ( EVP_PKEY_generate( ctx.get(), &raw ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_keypair: keygen failed" );
+   std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey( raw, EVP_PKEY_free );
+
+   size_t ek_len = 0;
+   if ( EVP_PKEY_get_raw_public_key( pkey.get(), nullptr, &ek_len ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_keypair: cannot size encapsulation key" );
+   std::vector<char> ek( ek_len );
+   if ( EVP_PKEY_get_raw_public_key( pkey.get(), reinterpret_cast<unsigned char*>( ek.data() ), &ek_len ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_keypair: cannot export encapsulation key" );
+   ek.resize( ek_len );
+
+   size_t dk_len = 0;
+   if ( EVP_PKEY_get_raw_private_key( pkey.get(), nullptr, &dk_len ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_keypair: cannot size decapsulation key" );
+   std::vector<char> dk( dk_len );
+   if ( EVP_PKEY_get_raw_private_key( pkey.get(), reinterpret_cast<unsigned char*>( dk.data() ), &dk_len ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_keypair: cannot export decapsulation key" );
+   dk.resize( dk_len );
+
+   return { std::move( ek ), std::move( dk ) };
+}
+
 inline std::pair<std::vector<char>, std::array<unsigned char,32>> aws_lc_mlkem1024_encaps(
-   const std::vector<char>& ek );
+   const std::vector<char>& ek )
+{
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   if ( !awsllc )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_encaps: AWS-LC provider not available" );
+
+   // Import the recipient's encapsulation key
+   std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey(
+      EVP_PKEY_new_raw_public_key_ex( nullptr, "ML-KEM-1024", nullptr,
+                                      reinterpret_cast<const unsigned char*>( ek.data() ), ek.size() ),
+      EVP_PKEY_free );
+   if ( !pkey )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_encaps: cannot import encapsulation key" );
+
+    std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
+       EVP_PKEY_CTX_new_from_pkey( nullptr, pkey.get(), nullptr ), EVP_PKEY_CTX_free );
+   if ( !ctx )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_encaps: cannot create context" );
+   if ( EVP_PKEY_encapsulate_init( ctx.get(), nullptr ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_encaps: encapsulate_init failed" );
+
+   size_t ct_len = 0;
+   size_t ss_len = 0;
+   if ( EVP_PKEY_encapsulate( ctx.get(), nullptr, &ct_len, nullptr, &ss_len ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_encaps: cannot size output" );
+
+   std::vector<char> ct( ct_len );
+   std::array<unsigned char, 32> ss{};
+   if ( ss_len != ss.size() )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_encaps: unexpected shared secret size" );
+   if ( EVP_PKEY_encapsulate( ctx.get(),
+                              reinterpret_cast<unsigned char*>( ct.data() ), &ct_len,
+                              ss.data(), &ss_len ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_encaps: encapsulation failed" );
+   ct.resize( ct_len );
+
+   return { std::move( ct ), ss };
+}
+
 inline std::array<unsigned char,32> aws_lc_mlkem1024_decaps(
-   const std::vector<char>& dk, const std::vector<char>& ct );
+   const std::vector<char>& dk, const std::vector<char>& ct )
+{
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   if ( !awsllc )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: AWS-LC provider not available" );
+
+   std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey(
+      EVP_PKEY_new_raw_private_key_ex( nullptr, "ML-KEM-1024", nullptr,
+                                       reinterpret_cast<const unsigned char*>( dk.data() ), dk.size() ),
+      EVP_PKEY_free );
+   if ( !pkey )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: cannot import decapsulation key" );
+
+   std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
+      EVP_PKEY_CTX_new_from_pkey( nullptr, pkey.get(), nullptr ), EVP_PKEY_CTX_free );
+   if ( !ctx )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: cannot create context" );
+   if ( EVP_PKEY_decapsulate_init( ctx.get(), nullptr ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: decapsulate_init failed" );
+
+   size_t ss_len = 0;
+   if ( EVP_PKEY_decapsulate( ctx.get(), nullptr, &ss_len,
+                              reinterpret_cast<const unsigned char*>( ct.data() ), ct.size() ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: cannot size shared secret" );
+
+   std::array<unsigned char, 32> ss{};
+   if ( ss_len != ss.size() )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: unexpected shared secret size" );
+   if ( EVP_PKEY_decapsulate( ctx.get(), ss.data(), &ss_len,
+                              reinterpret_cast<const unsigned char*>( ct.data() ), ct.size() ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: decapsulation failed" );
+
+   return ss;
+}
+      EVP_PKEY_free );
+   if ( !pkey )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: cannot import decapsulation key" );
+
+   if ( EVP_PKEY_decapsulate_init( ctx.get() ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: decapsulate_init failed" );
+   if ( EVP_PKEY_decapsulate( ctx.get(), nullptr, nullptr, pkey.get() ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: decapsulate size failed" );
+
+   size_t ss_len = 0;
+   EVP_PKEY_decapsulate( ctx.get(), nullptr, &ss_len, nullptr, pkey.get() );
+
+   std::array<unsigned char, 32> ss;
+   if ( EVP_PKEY_decapsulate( ctx.get(),
+                              ss.data(), &ss_len,
+                              reinterpret_cast<const unsigned char*>( ct.data() ), ct.size(),
+                              pkey.get() ) != 1 )
+      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: decapsulate failed" );
+
+   return ss;
+}
 #endif
 
 #if defined(FC_PQ_BACKEND_LIBOQS)

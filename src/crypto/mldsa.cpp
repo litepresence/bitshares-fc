@@ -7,6 +7,7 @@
 #include <openssl/evp.h>
 #include <openssl/core_names.h>
 #include <openssl/params.h>
+#include <openssl/provider.h>
 #include <openssl/sha.h>
 #include <cstring>
 #include <cstdlib>
@@ -362,6 +363,13 @@ inline bool aws_lc_mldsa87_verify( const std::vector<char>& pk,
                                    const std::vector<char>& msg,
                                    const std::vector<char>& sig )
 {
+    // Load AWS-LC provider for independence from OpenSSL's default provider.
+    // If AWS-LC is not installed, OSSL_PROVIDER_load returns null and we
+    // degrade gracefully by returning false.
+    static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+    if ( !awsllc )
+       return false;
+
     EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key( EVP_PKEY_ML_DSA_87, nullptr,
                                                   reinterpret_cast<const unsigned char*>( pk.data() ), pk.size() );
     if ( !pkey )

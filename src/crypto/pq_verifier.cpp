@@ -76,6 +76,11 @@ inline bool secondary_backend_verify(
 }
 #elif defined(FC_PQ_BACKEND_AWSLC)
 // AWS-LC native ML-DSA-87 verify (truly independent implementation)
+// Defined in mldsa.cpp under FC_PQ_BACKEND_AWSLC; forward-declared here.
+inline bool aws_lc_mldsa87_verify( const std::vector<char>& pk,
+                                   const std::vector<char>& msg,
+                                   const std::vector<char>& sig );
+
 inline bool secondary_backend_verify(
    const mldsa87_public_key& pk,
    const std::vector<char>&  message,
@@ -88,20 +93,8 @@ inline bool secondary_backend_verify(
    if( f == fault_kind::force_secondary_success )
       return true;
 
-   return aws_lc_mldsa87_verify( pk, message, signature );
-}
-
-// AWS-LC native ML-DSA-87 verify implementation
-inline bool aws_lc_mldsa87_verify(
-   const mldsa87_public_key& pk,
-   const std::vector<char>&  message,
-   const std::vector<char>&  signature )
-{
-   // AWS-LC native ML-DSA-87 verify using AWS-LC's EVP API.
-   // This is a truly independent implementation from OpenSSL's EVP_DigestVerify.
-   // Implementation requires linking against AWS-LC libraries.
-   // Stub: returns false until AWS-LC native implementation is available.
-   return false;
+   // Verify using AWS-LC native ML-DSA-87 (truly independent implementation)
+   return aws_lc_mldsa87_verify( pk.data(), message, signature );
 }
 #else
 // OpenSSL backend with independent validation (separate code path)
