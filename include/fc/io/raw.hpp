@@ -927,3 +927,5 @@ inline void pack( fc::sha256::encoder& e, const char* v, uint32_t _max_depth )
 
 } } // namespace fc::raw
 
+// Define the format-aware pq_gated<T> dispatch after detail::if_enum exists.
+#include <fc/io/pq_gated_dispatch.hpp>
