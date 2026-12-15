@@ -303,7 +303,7 @@ if( LOG_LONG_API )
   SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DLOG_LONG_API -DLOG_LONG_API_MAX_MS=${LOG_LONG_API_MAX_MS} -DLOG_LONG_API_WARN_MS=${LOG_LONG_API_WARN_MS}" )
 endif()
 
-OPTION( FC_PQ_IMPL "PQ crypto backend: liboqs (default, constant-time), openssl, aws-lc" liboqs )
+OPTION( FC_PQ_IMPL "PQ crypto backend: openssl (default, FIPS-aligned), liboqs, aws-lc" openssl )
 OPTION( FC_PQ_REQUIRE_DUAL_VERIFIER "Require dual verifier for consensus (fail if not available)" ON )
 OPTION( FC_PQ_SLHDSA_AGILITY "SLH-DSA as crypto-agility slot only; excluded from default consensus build" OFF )
 MESSAGE( STATUS "FC_PQ_IMPL: ${FC_PQ_IMPL}" )
