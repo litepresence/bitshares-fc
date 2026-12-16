@@ -310,14 +310,24 @@ MESSAGE( STATUS "FC_PQ_IMPL: ${FC_PQ_IMPL}" )
 MESSAGE( STATUS "FC_PQ_REQUIRE_DUAL_VERIFIER: ${FC_PQ_REQUIRE_DUAL_VERIFIER}" )
 MESSAGE( STATUS "FC_PQ_SLHDSA_AGILITY: ${FC_PQ_SLHDSA_AGILITY}" )
 
+# These macros change the layout of classes declared in fc's public headers
+# (fc::mlkem_encapsulation_key, fc::mlkem_decapsulation_key and
+# fc::mldsa87_private_key carry cached EVP_PKEY members under the OpenSSL and
+# AWS-LC backends). They must be visible to every translation unit that
+# includes those headers, so they are collected here and published on the fc
+# target with target_compile_definitions( fc PUBLIC ... ) below instead of
+# being written to this directory's CMAKE_CXX_FLAGS, which reaches only fc and
+# its subdirectories. A sibling library that compiled without the macro would
+# construct a shorter object than fc destroys, and the destructor would free a
+# pointer that was never a heap chunk.
+set( FC_PQ_PUBLIC_DEFINES "" )
+
 if( FC_PQ_REQUIRE_DUAL_VERIFIER )
-  SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_REQUIRE_DUAL_VERIFIER" )
-  SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_REQUIRE_DUAL_VERIFIER" )
+  list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_REQUIRE_DUAL_VERIFIER )
 endif()
 
 if( FC_PQ_SLHDSA_AGILITY )
-  SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_SLHDSA_AGILITY" )
-  SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_SLHDSA_AGILITY" )
+  list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_SLHDSA_AGILITY )
 endif()
 
 # Boost version floor for BTS-PQ-1 (must match parent CMakeLists.txt)
@@ -329,8 +339,7 @@ message(STATUS "Boost version: ${Boost_VERSION} (floor 1.83 for BTS-PQ-1)")
 if( FC_PQ_IMPL STREQUAL "openssl" )
   find_package(OpenSSL 3.5 REQUIRED)
   message(STATUS "OpenSSL version: ${OPENSSL_VERSION}")
-  SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_OPENSSL" )
-  SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_OPENSSL" )
+  list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_BACKEND_OPENSSL )
   
   # Also find liboqs for dual verification if requested
   if( FC_PQ_REQUIRE_DUAL_VERIFIER )
@@ -339,8 +348,7 @@ if( FC_PQ_IMPL STREQUAL "openssl" )
     find_library( OQS_LIBRARY oqs PATHS ${OQS_ROOT_DIR}/lib )
     if( OQS_INCLUDE_DIR AND OQS_LIBRARY )
       message(STATUS "liboqs found for dual verification (at ${OQS_ROOT_DIR})")
-      SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
-      SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+      list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_BACKEND_LIBOQS )
     else()
       message(WARNING "liboqs not found for dual verification; secondary backend will use OpenSSL independent path")
     endif()
@@ -348,8 +356,7 @@ if( FC_PQ_IMPL STREQUAL "openssl" )
 elseif( FC_PQ_IMPL STREQUAL "aws-lc" )
   find_package(AWSLC REQUIRED)
   message(STATUS "AWS-LC backend selected")
-  SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_AWSLC" )
-  SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_AWSLC" )
+  list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_BACKEND_AWSLC )
 elseif( FC_PQ_IMPL STREQUAL "liboqs" )
   # Look for liboqs in local install path
   set( OQS_ROOT_DIR "/workspace/tooling/liboqs_install" )
@@ -357,14 +364,12 @@ elseif( FC_PQ_IMPL STREQUAL "liboqs" )
   find_library( OQS_LIBRARY oqs PATHS ${OQS_ROOT_DIR}/lib )
   if( OQS_INCLUDE_DIR AND OQS_LIBRARY )
     message(STATUS "liboqs backend selected (found at ${OQS_ROOT_DIR})")
-    SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
-    SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+    list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_BACKEND_LIBOQS )
   else()
     # Try system-wide
     find_package(oqs REQUIRED)
     message(STATUS "liboqs backend selected (system)")
-    SET( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
-    SET( CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DFC_PQ_BACKEND_LIBOQS" )
+    list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_BACKEND_LIBOQS )
   endif()
 else()
   MESSAGE( FATAL_ERROR "Unknown FC_PQ_IMPL: ${FC_PQ_IMPL}" )
@@ -387,6 +392,13 @@ target_include_directories(fc
 if( (FC_PQ_IMPL STREQUAL "liboqs" OR FC_PQ_REQUIRE_DUAL_VERIFIER) AND OQS_INCLUDE_DIR )
   target_include_directories(fc PRIVATE ${OQS_INCLUDE_DIR})
 endif()
+
+# The FC_PQ_* macros above decide the layout of classes declared in fc's public
+# headers, so they belong to fc's public interface. Anything that links fc
+# (graphene_protocol, graphene_db, graphene_chain, graphene_net, the test
+# binaries and the programs) then compiles the same definitions and builds
+# objects of the same size that fc constructs and destroys.
+target_compile_definitions(fc PUBLIC ${FC_PQ_PUBLIC_DEFINES})
 
 IF(NOT WIN32)
   set(LINK_USR_LOCAL_LIB -L/usr/local/lib)
