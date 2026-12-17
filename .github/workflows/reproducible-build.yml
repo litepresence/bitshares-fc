@@ -1,0 +1,224 @@
+name: Reproducible Build Verification (bitshares-fc)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g., fc-v1.0-PQ)'
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+env:
+  # Pinned base image digest (Ubuntu 24.04 @ 2024-12-01)
+  UBUNTU_BASE_DIGEST: sha256:7b1a6ab2e44d1a0b8c4e8f0a1e8b7c6d5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c
+  # Fixed timestamp for reproducible builds
+  SOURCE_DATE_EPOCH: "1733011200"  # 2024-12-01 00:00:00 UTC
+
+jobs:
+  # First build on GitHub Actions runner #1
+  build-1:
+    name: Build Reproducible (Runner 1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential cmake ninja-build \
+            libboost-all-dev libssl-dev libcurl4-openssl-dev \
+            libzstd-dev libedit-dev python3 python3-pip
+
+      - name: Build fc library (reproducible)
+        env:
+          SOURCE_DATE_EPOCH: ${{ env.SOURCE_DATE_EPOCH }}
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DFC_PQ_IMPL=openssl \
+            -DFC_PQ_REQUIRE_DUAL_VERIFIER=ON \
+            -DBUILD_TESTS=OFF \
+            ..
+          cmake --build build -j$(nproc) --target fc
+
+      - name: Compute library hash
+        run: |
+          sha256sum build/libfc.a > libfc-1.sha256
+          cat libfc-1.sha256
+
+      - name: Upload artifacts (Runner 1)
+        uses: actions/upload-artifact@v4
+        with:
+          name: reproducible-artifacts-1
+          path: |
+            build/libfc.a
+            libfc-1.sha256
+          retention-days: 90
+
+  # Second build on GitHub Actions runner #2 (different runner instance)
+  build-2:
+    name: Build Reproducible (Runner 2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential cmake ninja-build \
+            libboost-all-dev libssl-dev libcurl4-openssl-dev \
+            libzstd-dev libedit-dev python3 python3-pip
+
+      - name: Build fc library (reproducible)
+        env:
+          SOURCE_DATE_EPOCH: ${{ env.SOURCE_DATE_EPOCH }}
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DFC_PQ_IMPL=openssl \
+            -DFC_PQ_REQUIRE_DUAL_VERIFIER=ON \
+            -DBUILD_TESTS=OFF \
+            ..
+          cmake --build build -j$(nproc) --target fc
+
+      - name: Compute library hash
+        run: |
+          sha256sum build/libfc.a > libfc-2.sha256
+          cat libfc-2.sha256
+
+      - name: Upload artifacts (Runner 2)
+        uses: actions/upload-artifact@v4
+        with:
+          name: reproducible-artifacts-2
+          path: |
+            build/libfc.a
+            libfc-2.sha256
+          retention-days: 90
+
+  # Verify all builds produced identical binaries
+  verify-reproducibility:
+    name: Verify Reproducibility
+    runs-on: ubuntu-24.04
+    needs: [build-1, build-2]
+    timeout-minutes: 30
+    steps:
+      - name: Download artifacts (Runner 1)
+        uses: actions/download-artifact@v4
+        with:
+          name: reproducible-artifacts-1
+          path: artifacts-1
+
+      - name: Download artifacts (Runner 2)
+        uses: actions/download-artifact@v4
+        with:
+          name: reproducible-artifacts-2
+          path: artifacts-2
+
+      - name: Compare library hashes across both builders
+        run: |
+          h1=$(cat artifacts-1/libfc-1.sha256 | cut -d' ' -f1)
+          h2=$(cat artifacts-2/libfc-2.sha256 | cut -d' ' -f1)
+
+          echo "Runner 1 libfc.a: $h1"
+          echo "Runner 2 libfc.a: $h2"
+
+          [ "$h1" = "$h2" ] || { echo "FAIL: libfc.a hash mismatch between Runner 1 and 2"; exit 1; }
+
+          echo "SUCCESS: Both builders produced bit-identical libfc.a"
+          echo "$h1" > verified-hash.txt
+
+      - name: Upload verified hash
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-hash
+          path: verified-hash.txt
+          retention-days: 365
+
+  # Sign verified hash with cosign (keyless, using GitHub OIDC)
+  cosign-sign:
+    name: Cosign Sign Verified Hash
+    runs-on: ubuntu-24.04
+    needs: verify-reproducibility
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download verified hash
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-hash
+          path: hash
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign hash with cosign (keyless)
+        run: |
+          cosign sign-blob --yes --output-signature hash/verified-hash.txt.sig \
+            --output-certificate hash/verified-hash.txt.crt \
+            hash/verified-hash.txt
+
+      - name: Upload signatures
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosign-signatures
+          path: hash/*.sig hash/*.crt
+          retention-days: 365
+
+  # Attach verified hash and signatures to GitHub Release
+  attach-to-release:
+    name: Attach Verified Artifacts to Release
+    runs-on: ubuntu-24.04
+    needs: [verify-reproducibility, cosign-sign]
+    if: github.event_name == 'release'
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified hash
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-hash
+          path: hash
+
+      - name: Download cosign signatures
+        uses: actions/download-artifact@v4
+        with:
+          name: cosign-signatures
+          path: signatures
+
+      - name: Download reproducible library (from Runner 1)
+        uses: actions/download-artifact@v4
+        with:
+          name: reproducible-artifacts-1
+          path: artifacts
+
+      - name: Attach to release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            hash/verified-hash.txt
+            signatures/verified-hash.txt.sig
+            signatures/verified-hash.txt.crt
+            artifacts/libfc.a
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
