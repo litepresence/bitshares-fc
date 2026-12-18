@@ -42,6 +42,7 @@ struct pq_gated
 
    pq_gated() = default;
    explicit pq_gated( const T& v ) : value( v ) {}
+   ~pq_gated() { /* explicit non-constexpr destructor to break compile-time evaluation in C++20 */ }
 };
 
 // pack/unpack/pack_size for pq_gated<T>

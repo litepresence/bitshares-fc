@@ -94,11 +94,10 @@ BOOST_AUTO_TEST_CASE( mldsa_sign_timing_constant ) {
     auto sk1 = mldsa87_private_key::generate();
     auto sk2 = mldsa87_private_key::generate();
     std::vector<char> msg(100, 'x');
-    std::vector<char> entropy(32, 0); // hedged signing requires extra entropy
 
     run_timing_test("ML-DSA-87 Sign",
-        [&]() { mldsa87_sign_hedged(sk1, msg, entropy); },
-        [&]() { mldsa87_sign_hedged(sk2, msg, entropy); },
+        [&]() { sk1.sign( msg ); },
+        [&]() { sk2.sign( msg ); },
         1000000);
 }
 

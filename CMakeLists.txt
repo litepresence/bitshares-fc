@@ -341,21 +341,25 @@ if( FC_PQ_IMPL STREQUAL "openssl" )
   message(STATUS "OpenSSL version: ${OPENSSL_VERSION}")
   list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_BACKEND_OPENSSL )
   
-  # Also find liboqs for dual verification if requested.
+  # Also find liboqs for dual verification if explicitly requested.
   # OQS_ROOT_DIR can be set via -DOQS_ROOT_DIR=<path> on the cmake command line.
-  if( FC_PQ_REQUIRE_DUAL_VERIFIER )
-    if(DEFINED OQS_ROOT_DIR AND NOT OQS_ROOT_DIR STREQUAL "")
-      find_path( OQS_INCLUDE_DIR oqs/oqsconfig.h PATHS ${OQS_ROOT_DIR}/include )
-      find_library( OQS_LIBRARY oqs PATHS ${OQS_ROOT_DIR}/lib )
-      if( OQS_INCLUDE_DIR AND OQS_LIBRARY )
-        message(STATUS "liboqs found for dual verification (at ${OQS_ROOT_DIR})")
-        list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_BACKEND_LIBOQS )
-      else()
-        message(WARNING "OQS_ROOT_DIR set to '${OQS_ROOT_DIR}' but liboqs not found there; secondary backend will use OpenSSL independent path")
-      endif()
+  # Only enable liboqs backend when both FC_PQ_REQUIRE_DUAL_VERIFIER is ON
+  # AND OQS_ROOT_DIR is explicitly set AND liboqs is found.
+  # This prevents accidental dual-verifier activation from system-installed liboqs
+  # which may have incompatible ML-DSA-87 implementation.
+  if( FC_PQ_REQUIRE_DUAL_VERIFIER AND DEFINED OQS_ROOT_DIR AND NOT OQS_ROOT_DIR STREQUAL "" )
+    find_path( OQS_INCLUDE_DIR oqs/oqsconfig.h PATHS ${OQS_ROOT_DIR}/include )
+    find_library( OQS_LIBRARY oqs PATHS ${OQS_ROOT_DIR}/lib )
+    if( OQS_INCLUDE_DIR AND OQS_LIBRARY )
+      message(STATUS "liboqs found for dual verification (at ${OQS_ROOT_DIR})")
+      list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_BACKEND_LIBOQS )
     else()
-      message(WARNING "liboqs not found for dual verification; OQS_ROOT_DIR not set; secondary backend will use OpenSSL independent path")
+      message(FATAL_ERROR "OQS_ROOT_DIR set to '${OQS_ROOT_DIR}' but liboqs not found there")
     endif()
+  elseif( FC_PQ_REQUIRE_DUAL_VERIFIER )
+    message(FATAL_ERROR "FC_PQ_REQUIRE_DUAL_VERIFIER=ON requires OQS_ROOT_DIR to be set to a valid liboqs installation")
+  else()
+    message(STATUS "Dual verification not requested (FC_PQ_REQUIRE_DUAL_VERIFIER=OFF); using OpenSSL primary backend only")
   endif()
 elseif( FC_PQ_IMPL STREQUAL "aws-lc" )
   find_package(AWSLC REQUIRED)
