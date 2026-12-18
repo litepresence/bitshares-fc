@@ -60,6 +60,15 @@ std::vector<char> aes_256_gcm_open( const std::array<unsigned char, 32>& key,
                                     const aes_gcm_sealed_box&             box,
                                     const std::vector<char>&              aad )
 {
+   // R9-013: Validate nonce and tag sizes before any EVP calls to prevent
+   // out-of-bounds reads on short tags/nonces.
+   FC_ASSERT( box.nonce.size() == 12,
+              "aes_256_gcm_open: nonce must be 12 bytes, got ${n}",
+              ("n", box.nonce.size()) );
+   FC_ASSERT( box.tag.size() == 16,
+              "aes_256_gcm_open: tag must be 16 bytes, got ${n}",
+              ("n", box.tag.size()) );
+
    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
    if ( !ctx )
       FC_THROW_EXCEPTION( fc::exception, "aes_256_gcm_open: EVP_CIPHER_CTX_new failed" );
