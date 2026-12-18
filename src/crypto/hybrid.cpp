@@ -229,11 +229,23 @@ void derive_pq_keys_from_brainkey(
    // Append role string
    role_info.insert( role_info.end(), role.begin(), role.end() );
 
-   // Derive ML-DSA-87 seed: HKDF-SHA384(ikm=brainkey, salt=chain_id, info=role_info, L=32)
-   mldsa_seed_out = detail::hkdf_sha384_derive( brainkey_bytes, chain_id, role_info, 32 );
+   // Derive ML-DSA-87 seed: HKDF-SHA384(ikm=brainkey, salt=chain_id, info=role_info || "mldsa", L=32)
+   // Distinct per-algorithm label provides domain separation (R9-005).
+   {
+      std::vector<char> mldsa_info = role_info;
+      const char mldsa_label[] = "mldsa";
+      mldsa_info.insert( mldsa_info.end(), mldsa_label, mldsa_label + sizeof(mldsa_label) - 1 );
+      mldsa_seed_out = detail::hkdf_sha384_derive( brainkey_bytes, chain_id, mldsa_info, 32 );
+   }
 
-   // Derive ML-KEM-1024 seed: HKDF-SHA384(ikm=brainkey, salt=chain_id, info=role_info, L=64)
-   mlkem_seed_out = detail::hkdf_sha384_derive( brainkey_bytes, chain_id, role_info, 64 );
+   // Derive ML-KEM-1024 seed: HKDF-SHA384(ikm=brainkey, salt=chain_id, info=role_info || "mlkem", L=64)
+   // Distinct per-algorithm label provides domain separation (R9-005).
+   {
+      std::vector<char> mlkem_info = role_info;
+      const char mlkem_label[] = "mlkem";
+      mlkem_info.insert( mlkem_info.end(), mlkem_label, mlkem_label + sizeof(mlkem_label) - 1 );
+      mlkem_seed_out = detail::hkdf_sha384_derive( brainkey_bytes, chain_id, mlkem_info, 64 );
+   }
 }
 
 } // namespace fc

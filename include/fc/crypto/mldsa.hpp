@@ -90,12 +90,6 @@ class mldsa87_private_key
 #endif
 };
 
-// Hedged signing per FIPS 204. The OpenSSL backend uses its provider DRBG;
-// extra_entropy is reserved and currently ignored.
-std::vector<char> mldsa87_sign_hedged( const mldsa87_private_key& sk,
-                                       const std::vector<char>&   message,
-                                       const std::vector<char>&   extra_entropy );
-
 bool mldsa87_verify( const mldsa87_public_key& pk,
                      const std::vector<char>&  message,
                      const std::vector<char>&  signature );

@@ -689,25 +689,6 @@ const std::vector<char>& mldsa87_signature::data() const
 // Free functions
 // ---------------------------------------------------------------------------
 
-std::vector<char> mldsa87_sign_hedged( const mldsa87_private_key& sk,
-                                       const std::vector<char>&   message,
-                                       const std::vector<char>&   extra_entropy )
-{
-   // Per FIPS 204 §5.2.2, incorporate caller-supplied entropy into the signing
-   // process. OpenSSL's ML-DSA-87 handles internal randomness; we mix
-   // extra_entropy into the message to bind caller entropy to the signature.
-   std::vector<char> msg_to_sign = message;
-   if ( !extra_entropy.empty() )
-   {
-      fc::sha256::encoder enc;
-      enc.write( message.data(), message.size() );
-      enc.write( extra_entropy.data(), extra_entropy.size() );
-      auto h = enc.result();
-      msg_to_sign.assign( h.data(), h.data() + fc::sha256::data_size() );
-   }
-   return sk.sign( msg_to_sign );
-}
-
 bool mldsa87_verify( const mldsa87_public_key& pk,
                      const std::vector<char>&  message,
                      const std::vector<char>&  signature )
