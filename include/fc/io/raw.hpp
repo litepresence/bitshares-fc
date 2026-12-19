@@ -13,6 +13,7 @@
 #include <fc/container/zeroed_array.hpp>
 #include <fc/safe.hpp>
 #include <fc/crypto/sha256.hpp>
+#include <fc/crypto/sha384.hpp>
 #include <algorithm>
 #include <map>
 #include <deque>
