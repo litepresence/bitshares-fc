@@ -151,10 +151,29 @@ bool entropy_meets_floor( const std::string& password, uint32_t bits )
    // For practical purposes, we require:
    //   - At least 12 characters (Spec §7.2 light-tier floor)
    //   - Multiple character classes (lower, upper, digit, symbol)
+   //   - Not all characters identical (repeated-character rejection)
    // This is a heuristic; for production, use zxcvbn or similar.
 
    if ( password.size() < 12 )
       return false;
+
+   // Reject passwords where all characters are identical (repeated character)
+   // This catches the trivial case of "aaaaaaaaaaaaa" etc.
+   if ( password.size() > 1 )
+   {
+      char first = password[0];
+      bool all_same = true;
+      for ( size_t i = 1; i < password.size(); ++i )
+      {
+         if ( password[i] != first )
+         {
+            all_same = false;
+            break;
+         }
+      }
+      if ( all_same )
+         return false;
+   }
 
    bool has_lower = false, has_upper = false, has_digit = false, has_symbol = false;
    for ( char c : password )
