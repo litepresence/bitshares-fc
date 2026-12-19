@@ -171,6 +171,7 @@ set( fc_sources
      src/crypto/sha256.cpp
      src/crypto/sha224.cpp
      src/crypto/sha384.cpp
+     src/crypto/sha3_256.cpp
      src/crypto/sha512.cpp
      src/crypto/elliptic_common.cpp
      src/crypto/elliptic_impl_priv.cpp
