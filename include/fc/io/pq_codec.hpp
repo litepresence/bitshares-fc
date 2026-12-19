@@ -93,7 +93,7 @@ inline void pack( Stream& s, const fc::slhdsa_public_key& v, uint32_t _max_depth
 {
    FC_ASSERT( _max_depth > 0 );
    auto vt = v.variant();
-   uint8_t pset = ( vt == fc::slhdsa_variant::slhdsa_128s ) ? 0x00 : 0x01;
+   uint8_t pset = ( vt == fc::slhdsa_variant::slhdsa_128s ) ? 0x03 : 0x07;
    s.write( (const char*)&pset, 1 );
    s.write( v.data().data(), v.data_size() );
 }
@@ -103,14 +103,14 @@ inline void unpack( Stream& s, fc::slhdsa_public_key& v, uint32_t _max_depth = F
    FC_ASSERT( _max_depth > 0 );
    uint8_t pset = 0;
    s.read( (char*)&pset, 1 );
-   size_t key_size = ( pset == 0x00 )
+   size_t key_size = ( pset == 0x03 )
        ? fc::SLH_DSA_128S_PUBLIC_KEY_SIZE
        : fc::SLH_DSA_256S_PUBLIC_KEY_SIZE;
    FC_ASSERT( s.remaining() >= key_size,
               "insufficient bytes for slhdsa_public_key" );
    std::vector<char> data( key_size );
    s.read( data.data(), key_size );
-   v = fc::slhdsa_public_key( pset == 0x00 ? fc::slhdsa_variant::slhdsa_128s
+   v = fc::slhdsa_public_key( pset == 0x03 ? fc::slhdsa_variant::slhdsa_128s
                                             : fc::slhdsa_variant::slhdsa_256s,
                               data );
 }
