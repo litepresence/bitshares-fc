@@ -69,3 +69,11 @@ add_executable( all_tests all_tests.cpp
                           api_tests.cpp
                           )
 target_link_libraries( all_tests fc )
+
+# libFuzzer target for PQ codec unpack/decoders (built only with Clang + ASan/UBSan)
+if( CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND FC_PQ_FUZZ_TESTS )
+    add_executable( pq_codec_fuzz ../tests/fuzz/pq_codec_fuzz.cpp )
+    target_link_libraries( pq_codec_fuzz fc graphene_protocol )
+    target_compile_options( pq_codec_fuzz PRIVATE -fsanitize=fuzzer,address,undefined -O1 -g )
+    target_link_options( pq_codec_fuzz PRIVATE -fsanitize=fuzzer,address,undefined )
+endif()
