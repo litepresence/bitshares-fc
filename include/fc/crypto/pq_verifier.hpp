@@ -18,6 +18,9 @@ namespace fc {
 // refuse blocks that cannot be dual-verified.
 //------------------------------------------------------------------------------
 
+// True if dual verification is required by compile-time flag.
+bool dual_verification_required();
+
 // Result of a dual verification attempt.
 struct verify_result {
    bool primary;      // primary backend result
@@ -56,8 +59,5 @@ bool pq_single_verify(
    const mldsa87_public_key& pk,
    const std::vector<char>&  message,
    const std::vector<char>&  signature );
-
-// True if dual verification is required by compile-time flag.
-bool dual_verification_required();
 
 } // namespace fc
