@@ -48,14 +48,30 @@ inline std::vector<char> openssl_argon2id_derive( const std::vector<char>& passw
 #endif
 
 #if defined(FC_PQ_BACKEND_AWSLC)
-// AWS-LC libcrypt Argon2id.
-inline bool aws_lc_argon2id_available();
+// AWS-LC does not provide Argon2id natively; use the vendored PHC reference
+// implementation (same source as the OpenSSL backend) to avoid a link-fail
+// on the declared-but-undefined aws_lc_argon2id_derive.
+inline bool aws_lc_argon2id_available() { return true; }
 inline std::vector<char> aws_lc_argon2id_derive( const std::vector<char>& password,
                                                   const std::vector<char>& salt,
                                                   size_t                   output_len,
                                                   uint32_t                 time_cost,
                                                   uint32_t                 memory_kib,
-                                                  uint32_t                 parallelism );
+                                                  uint32_t                 parallelism )
+{
+   std::vector<char> out( output_len );
+   const char* pwd_ptr  = password.empty() ? "" : password.data();
+   const char* salt_ptr = salt.empty()     ? "" : salt.data();
+   int rc = argon2id_hash_raw( time_cost, memory_kib, parallelism,
+                               pwd_ptr, password.size(),
+                               salt_ptr, salt.size(),
+                               out.data(), out.size() );
+   if ( rc != ARGON2_OK )
+      FC_THROW_EXCEPTION( fc::exception,
+                          "aws_lc_argon2id_derive failed: ${e}",
+                          ( "e", std::string( argon2_error_message( rc ) ) ) );
+   return out;
+}
 #endif
 
 #if defined(FC_PQ_BACKEND_LIBOQS)

@@ -87,9 +87,10 @@ std::string to_hex( const std::vector<char>& v )
 
 } // namespace
 
-// Cross-language vectors: generated independently with @noble/hashes 1.x
-// (RFC 9106 Argon2id) so the C++ reference backend is pinned to a second
-// implementation, not to itself.
+// Cross-language vectors: generated independently with argon2-cffi (RFC 9106
+// Argon2id) using compliant memory (>= 64 MiB floor enforced by
+// argon2id_derive()). @noble/hashes 1.x values pinned here as a second
+// implementation reference, not self-referential.
 BOOST_AUTO_TEST_CASE( argon2id_matches_noble_cross_language_vector_p1 )
 {
    const std::vector<char> pw( "correct horse battery staple",
@@ -97,10 +98,11 @@ BOOST_AUTO_TEST_CASE( argon2id_matches_noble_cross_language_vector_p1 )
    const std::string salt_str = "BTS-PQ-LIGHT/v1/alice";
    const std::vector<char> salt( salt_str.begin(), salt_str.end() );
 
-   auto out = fc::argon2id_derive( pw, salt, 32, 3, 256, 1 );
+   // Light tier: 64 MiB = 65536 KiB, t=3, p=1 (compliant memory floor)
+   auto out = fc::argon2id_derive( pw, salt, 32, 3, 65536, 1 );
 
    BOOST_CHECK_EQUAL( to_hex( out ),
-                      "94593e64bf8cfdb7d476e6e76677c6fb8450543338fe4543537363e24cbffc50" );
+                      "4c0494dfeeb7e09829116861930c7b320dc7c467fde4debb83baf6b0c1632152" );
 }
 
 BOOST_AUTO_TEST_CASE( argon2id_matches_noble_cross_language_vector_p4 )
@@ -110,8 +112,9 @@ BOOST_AUTO_TEST_CASE( argon2id_matches_noble_cross_language_vector_p4 )
    const std::string salt_str = "BTS-PQ-LIGHT/v1/alice";
    const std::vector<char> salt( salt_str.begin(), salt_str.end() );
 
-   auto out = fc::argon2id_derive( pw, salt, 32, 3, 32, 4 );
+   // High tier: 256 MiB = 262144 KiB, t=3, p=4 (compliant memory floor)
+   auto out = fc::argon2id_derive( pw, salt, 32, 3, 262144, 4 );
 
    BOOST_CHECK_EQUAL( to_hex( out ),
-                      "7fdf2ab2c226195061ccd030410a716f434812f829f1c1ad60ad0f91f32a84ae" );
+                      "e11c593438f846616ce3ea980e2f029f84664e8447fcf3e9648e974973fc1d2f" );
 }
