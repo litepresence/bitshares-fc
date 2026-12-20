@@ -88,10 +88,17 @@ std::vector<char> derive_p2p_session_key(
  * mlkem_seed = HKDF-SHA384(ikm=brainkey_bytes, salt=chain_id, info=role_info, L=64)
  * role_info = 'BTS-PQ-v1' || varuint(account_index) || role
  *
+ * When extra_entropy is non-empty, it is mixed into the HKDF info as
+ * role_info || b"extra" || extra_entropy, making the derived keys
+ * non-reproducible from the brainkey alone (independent entropy path,
+ * mitigates single-seed risk per BSIP-138).
+ *
  * @param brainkey_bytes  Brainkey bytes (SHA-256 of the brainkey string)
  * @param chain_id        Chain ID bytes (32 bytes)
  * @param account_index   Account index (varuint encoded)
  * @param role            Role string: "owner", "active", "memo"
+ * @param extra_entropy   Optional independent entropy (32 bytes from CSPRNG).
+ *                        Empty vector means no independent entropy.
  * @param mldsa_seed_out  Output buffer for ML-DSA-87 seed (32 bytes)
  * @param mlkem_seed_out  Output buffer for ML-KEM-1024 seed (64 bytes)
  */
@@ -100,6 +107,7 @@ void derive_pq_keys_from_brainkey(
    const std::vector<char>& chain_id,
    uint32_t                 account_index,
    const std::string&       role,
+   const std::vector<char>& extra_entropy,
    std::vector<char>&       mldsa_seed_out,
    std::vector<char>&       mlkem_seed_out );
 

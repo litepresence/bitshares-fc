@@ -207,6 +207,7 @@ void derive_pq_keys_from_brainkey(
    const std::vector<char>& chain_id,
    uint32_t                 account_index,
    const std::string&       role,
+   const std::vector<char>& extra_entropy,
    std::vector<char>&       mldsa_seed_out,
    std::vector<char>&       mlkem_seed_out )
 {
@@ -228,6 +229,15 @@ void derive_pq_keys_from_brainkey(
 
    // Append role string
    role_info.insert( role_info.end(), role.begin(), role.end() );
+
+   // Mix independent entropy into info if provided:
+   // role_info || b"extra" || extra_entropy
+   if ( !extra_entropy.empty() )
+   {
+      const char extra_label[] = "extra";
+      role_info.insert( role_info.end(), extra_label, extra_label + sizeof(extra_label) - 1 );
+      role_info.insert( role_info.end(), extra_entropy.begin(), extra_entropy.end() );
+   }
 
    // Derive ML-DSA-87 seed: HKDF-SHA384(ikm=brainkey, salt=chain_id, info=role_info || "mldsa", L=32)
    // Distinct per-algorithm label provides domain separation (R9-005).
