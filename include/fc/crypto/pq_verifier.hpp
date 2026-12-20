@@ -27,8 +27,14 @@ struct verify_result {
    // Both backends available and agree on the result.
    bool agree() const { return available && primary == secondary; }
 
-   // Verification succeeded (both backends available and both returned true).
-   bool verified() const { return available && primary && secondary; }
+   // Verification succeeded.
+   //   - When dual verification is required: both backends available, agree, and both true.
+   //   - When dual verification is not required: primary backend returned true.
+   bool verified() const {
+      if (dual_verification_required())
+         return available && primary && secondary;
+      return primary;
+   }
 };
 
 // Counter for verification disagreements (telemetry).
