@@ -305,7 +305,7 @@ if( LOG_LONG_API )
 endif()
 
 OPTION( FC_PQ_IMPL "PQ crypto backend: openssl (default, FIPS-aligned), liboqs, aws-lc" openssl )
-OPTION( FC_PQ_REQUIRE_DUAL_VERIFIER "Require dual verifier for consensus (fail if not available)" ON )
+OPTION( FC_PQ_REQUIRE_DUAL_VERIFIER "Require dual verifier for consensus (fail if not available)" OFF )
 OPTION( FC_PQ_SLHDSA_AGILITY "SLH-DSA as crypto-agility slot only; excluded from default consensus build" OFF )
 MESSAGE( STATUS "FC_PQ_IMPL: ${FC_PQ_IMPL}" )
 MESSAGE( STATUS "FC_PQ_REQUIRE_DUAL_VERIFIER: ${FC_PQ_REQUIRE_DUAL_VERIFIER}" )
