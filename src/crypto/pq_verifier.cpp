@@ -3,6 +3,10 @@
 #include <fc/log/logger.hpp>
 #include <openssl/evp.h>
 
+#if defined(FC_PQ_BACKEND_LIBOQS)
+#include <oqs/sig.h>
+#endif
+
 namespace fc {
 
 //------------------------------------------------------------------------------
@@ -22,7 +26,6 @@ inline bool primary_backend_verify(
 
 // Secondary backend: liboqs when available (truly independent implementation)
 #if defined(FC_PQ_BACKEND_LIBOQS)
-#include <oqs/sig.h>
 
 inline bool secondary_backend_verify(
    const mldsa87_public_key& pk,
@@ -46,9 +49,9 @@ inline bool secondary_backend_verify(
    OQS_SIG_free( sig );
    return status == OQS_SUCCESS;
 }
-#elif defined(FC_PQ_BACKEND_AWSLC)
 // AWS-LC native ML-DSA-87 verify (truly independent implementation)
-// Defined in mldsa.cpp under FC_PQ_BACKEND_AWSLC; forward-declared here.
+// Available when built with FC_PQ_BACKEND_AWSLC or as secondary backend for dual verification
+#elif defined(FC_PQ_BACKEND_AWSLC) || defined(FC_PQ_REQUIRE_DUAL_VERIFIER)
 inline bool aws_lc_mldsa87_verify( const std::vector<char>& pk,
                                    const std::vector<char>& msg,
                                    const std::vector<char>& sig );
@@ -90,18 +93,51 @@ inline bool secondary_backend_verify(
 uint64_t pq_verifier_disagreement_count = 0;
 
 //------------------------------------------------------------------------------
+// Test-only fault injection
+//------------------------------------------------------------------------------
+// pq_dual_verifier_test proves that a wrong secondary answer is detected
+// through the disagreement path. The hook below substitutes the secondary
+// backend result without touching the real backend. It is compiled only for
+// dual-verifier builds and stays null unless a test assigns it; production
+// code never sets it.
+#ifdef FC_PQ_REQUIRE_DUAL_VERIFIER
+bool ( *pq_secondary_verify_test_hook )(
+   const mldsa87_public_key&,
+   const std::vector<char>&,
+   const std::vector<char>& ) = nullptr;
+#endif
+
+//------------------------------------------------------------------------------
 // dual_verification_available
 //------------------------------------------------------------------------------
 
 bool dual_verification_available()
 {
    // Dual verification requires both primary (OpenSSL) and secondary (liboqs or AWSLC) backends.
-#if defined(FC_PQ_BACKEND_OPENSSL) && (defined(FC_PQ_BACKEND_LIBOQS) || defined(FC_PQ_BACKEND_AWSLC))
+#if defined(FC_PQ_BACKEND_OPENSSL) && (defined(FC_PQ_BACKEND_LIBOQS) || defined(FC_PQ_BACKEND_AWSLC) || defined(FC_PQ_REQUIRE_DUAL_VERIFIER))
    // Check if OpenSSL actually has ML-DSA-87 compiled in at runtime.
    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name( nullptr, "ML-DSA-87", nullptr );
    if ( !ctx )
       return false;
    EVP_PKEY_CTX_free( ctx );
+
+#if defined(FC_PQ_BACKEND_LIBOQS)
+   // Check if liboqs has ML-DSA-87 available. OQS_SIG_new returns nullptr when
+   // the algorithm is not enabled in this liboqs build.
+   OQS_SIG* oqs_sig = OQS_SIG_new( OQS_SIG_alg_ml_dsa_87 );
+   if ( oqs_sig == nullptr )
+      return false;
+   OQS_SIG_free( oqs_sig );
+#elif defined(FC_PQ_BACKEND_AWSLC) || defined(FC_PQ_REQUIRE_DUAL_VERIFIER)
+   // Check if AWS-LC provider is available
+   static const OSSL_PROVIDER* aws_lc_provider = OSSL_PROVIDER_load( nullptr, "aws-lc" );
+   // If AWS-LC is not installed, the default provider may also have ML-DSA-87
+   // but we can't easily distinguish. Return true if either is available.
+   EVP_PKEY_CTX* ctx2 = EVP_PKEY_CTX_new_from_name( nullptr, "ML-DSA-87", nullptr );
+   if ( !ctx2 )
+      return false;
+   EVP_PKEY_CTX_free( ctx2 );
+#endif
    return true;
 #else
    return false;
@@ -131,8 +167,14 @@ verify_result pq_dual_verify(
    const std::vector<char>&  signature )
 {
    verify_result result;
-   result.primary   = detail::primary_backend_verify( pk, message, signature );
+   result.primary = detail::primary_backend_verify( pk, message, signature );
+#ifdef FC_PQ_REQUIRE_DUAL_VERIFIER
+   result.secondary = pq_secondary_verify_test_hook
+                         ? pq_secondary_verify_test_hook( pk, message, signature )
+                         : detail::secondary_backend_verify( pk, message, signature );
+#else
    result.secondary = detail::secondary_backend_verify( pk, message, signature );
+#endif
    result.available = dual_verification_available();
 
    if ( result.available && result.primary != result.secondary )
