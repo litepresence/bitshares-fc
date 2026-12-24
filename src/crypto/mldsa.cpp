@@ -359,14 +359,14 @@ inline std::vector<char> aws_lc_mldsa87_sign( const std::vector<char>& sk,
     return sig;
 }
 
-inline bool aws_lc_mldsa87_verify( const std::vector<char>& pk,
-                                   const std::vector<char>& msg,
-                                   const std::vector<char>& sig )
+bool aws_lc_mldsa87_verify( const std::vector<char>& pk,
+                            const std::vector<char>& msg,
+                            const std::vector<char>& sig )
 {
     // Load AWS-LC provider for independence from OpenSSL's default provider.
     // If AWS-LC is not installed, OSSL_PROVIDER_load returns null and we
     // degrade gracefully by returning false.
-    static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+    static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
     if ( !awsllc )
        return false;
 

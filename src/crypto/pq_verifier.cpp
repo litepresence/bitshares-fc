@@ -2,6 +2,7 @@
 #include <fc/crypto/sha256.hpp>
 #include <fc/log/logger.hpp>
 #include <openssl/evp.h>
+#include <openssl/provider.h>
 
 #if defined(FC_PQ_BACKEND_LIBOQS)
 #include <oqs/sig.h>
@@ -129,14 +130,11 @@ bool dual_verification_available()
       return false;
    OQS_SIG_free( oqs_sig );
 #elif defined(FC_PQ_BACKEND_AWSLC) || defined(FC_PQ_REQUIRE_DUAL_VERIFIER)
-   // Check if AWS-LC provider is available
+   // Check if AWS-LC provider is available (secondary backend for dual verification)
    static const OSSL_PROVIDER* aws_lc_provider = OSSL_PROVIDER_load( nullptr, "aws-lc" );
-   // If AWS-LC is not installed, the default provider may also have ML-DSA-87
-   // but we can't easily distinguish. Return true if either is available.
-   EVP_PKEY_CTX* ctx2 = EVP_PKEY_CTX_new_from_name( nullptr, "ML-DSA-87", nullptr );
-   if ( !ctx2 )
-      return false;
-   EVP_PKEY_CTX_free( ctx2 );
+   if ( !aws_lc_provider )
+      return false;  // Secondary backend not available at runtime
+   return true;
 #endif
    return true;
 #else

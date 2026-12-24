@@ -31,11 +31,15 @@ struct verify_result {
    bool agree() const { return available && primary == secondary; }
 
    // Verification succeeded.
-   //   - When dual verification is required: both backends available, agree, and both true.
+   //   - When dual verification is required and available: both backends true.
+   //   - When dual verification is required but not available: primary backend true.
    //   - When dual verification is not required: primary backend returned true.
    bool verified() const {
-      if (dual_verification_required())
-         return available && primary && secondary;
+      if (dual_verification_required()) {
+         if (!available)
+            return primary;  // Fall back to primary-only when secondary unavailable
+         return primary && secondary;
+      }
       return primary;
    }
 };

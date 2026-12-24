@@ -15,7 +15,6 @@
 #include <utility>
 
 namespace fc {
-
 // Backend selection macros (set by CMake per FC_PQ_IMPL switch):
 #if !defined(FC_PQ_BACKEND_OPENSSL) && !defined(FC_PQ_BACKEND_AWSLC) && !defined(FC_PQ_BACKEND_LIBOQS)
 #  define FC_PQ_BACKEND_OPENSSL 1
@@ -210,7 +209,7 @@ inline std::array<unsigned char,32> openssl_mlkem1024_decaps(
 inline bool aws_lc_mlkem1024_available()
 {
    // Load AWS-LC provider for independence from OpenSSL's default provider.
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
    if ( !awsllc )
       return false;
 
@@ -223,7 +222,7 @@ inline bool aws_lc_mlkem1024_available()
 
 inline std::pair<std::vector<char>, std::vector<char>> aws_lc_mlkem1024_keypair()
 {
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
    if ( !awsllc )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_keypair: AWS-LC provider not available" );
 
@@ -261,7 +260,7 @@ inline std::pair<std::vector<char>, std::vector<char>> aws_lc_mlkem1024_keypair(
 inline std::pair<std::vector<char>, std::array<unsigned char,32>> aws_lc_mlkem1024_encaps(
    const std::vector<char>& ek )
 {
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
    if ( !awsllc )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_encaps: AWS-LC provider not available" );
 
@@ -301,7 +300,7 @@ inline std::pair<std::vector<char>, std::array<unsigned char,32>> aws_lc_mlkem10
 inline std::array<unsigned char,32> aws_lc_mlkem1024_decaps(
    const std::vector<char>& dk, const std::vector<char>& ct )
 {
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
    if ( !awsllc )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: AWS-LC provider not available" );
 
@@ -330,27 +329,6 @@ inline std::array<unsigned char,32> aws_lc_mlkem1024_decaps(
    if ( EVP_PKEY_decapsulate( ctx.get(), ss.data(), &ss_len,
                               reinterpret_cast<const unsigned char*>( ct.data() ), ct.size() ) != 1 )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: decapsulation failed" );
-
-   return ss;
-}
-      EVP_PKEY_free );
-   if ( !pkey )
-      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: cannot import decapsulation key" );
-
-   if ( EVP_PKEY_decapsulate_init( ctx.get() ) != 1 )
-      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: decapsulate_init failed" );
-   if ( EVP_PKEY_decapsulate( ctx.get(), nullptr, nullptr, pkey.get() ) != 1 )
-      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: decapsulate size failed" );
-
-   size_t ss_len = 0;
-   EVP_PKEY_decapsulate( ctx.get(), nullptr, &ss_len, nullptr, pkey.get() );
-
-   std::array<unsigned char, 32> ss;
-   if ( EVP_PKEY_decapsulate( ctx.get(),
-                              ss.data(), &ss_len,
-                              reinterpret_cast<const unsigned char*>( ct.data() ), ct.size(),
-                              pkey.get() ) != 1 )
-      FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: decapsulate failed" );
 
    return ss;
 }
