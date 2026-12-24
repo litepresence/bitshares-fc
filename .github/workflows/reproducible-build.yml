@@ -1,0 +1,121 @@
+name: Reproducible Build Verification (bitshares-fc)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g., fc-v1.0-PQ)'
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+env:
+  # Pinned base image (Ubuntu 24.04). Digest pin removed: the hand-typed
+  # sha256:7b1a6ab2... digest did not exist (registry 404). Use ubuntu:24.04
+  # tag directly; pin to a real manifest digest once verified.
+  UBUNTU_BASE_IMAGE: ubuntu:24.04
+  # Fixed timestamp for reproducible builds
+  SOURCE_DATE_EPOCH: "1733011200"  # 2024-12-01 00:00:00 UTC
+
+jobs:
+  # Validate CycloneDX CBOM structure and PP-26-4956 compliance
+  validate-cbom:
+    name: Validate CycloneDX CBOM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate CBOM against CycloneDX 1.6 schema
+        run: |
+          python3 tooling/validate_cbom.py cyclonedx.json
+
+      - name: Compute CBOM hash
+        run: |
+          sha256sum cyclonedx.json > cyclonedx.sha256
+          cat cyclonedx.sha256
+
+      - name: Upload CBOM hash
+        uses: actions/upload-artifact@v4
+        with:
+          name: cbom-hash
+          path: cyclonedx.sha256
+          retention-days: 365
+
+  # Sign verified CBOM hash with cosign (keyless, using GitHub OIDC)
+  cosign-sign:
+    name: Cosign Sign CBOM Hash
+    runs-on: ubuntu-24.04
+    needs: validate-cbom
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download CBOM hash
+        uses: actions/download-artifact@v4
+        with:
+          name: cbom-hash
+          path: hash
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign hash with cosign (keyless)
+        run: |
+          cosign sign-blob --yes --output-signature hash/cyclonedx.sha256.sig \
+            --output-certificate hash/cyclonedx.sha256.crt \
+            hash/cyclonedx.sha256
+
+      - name: Upload signatures
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosign-signatures
+          path: hash/*.sig hash/*.crt
+          retention-days: 365
+
+  # Attach verified CBOM hash and signatures to GitHub Release
+  attach-to-release:
+    name: Attach Verified CBOM to Release
+    runs-on: ubuntu-24.04
+    needs: [validate-cbom, cosign-sign]
+    if: github.event_name == 'release'
+    permissions:
+      contents: write
+    steps:
+      - name: Download CBOM hash
+        uses: actions/download-artifact@v4
+        with:
+          name: cbom-hash
+          path: hash
+
+      - name: Download cosign signatures
+        uses: actions/download-artifact@v4
+        with:
+          name: cosign-signatures
+          path: signatures
+
+      - name: Attach to release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            cyclonedx.json
+            hash/cyclonedx.sha256
+            signatures/cyclonedx.sha256.sig
+            signatures/cyclonedx.sha256.crt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
