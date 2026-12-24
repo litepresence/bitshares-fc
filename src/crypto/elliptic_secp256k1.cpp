@@ -150,20 +150,23 @@ namespace fc { namespace ecc {
 
     std::string public_key::to_base58() const
     {
-        FC_ASSERT( my->_key != empty_pub );
         return to_base58( my->_key );
     }
 
     public_key_data public_key::serialize()const
     {
-        FC_ASSERT( my->_key != empty_pub );
         return my->_key;
     }
 
     public_key_point_data public_key::serialize_ecc_point()const
     {
-        FC_ASSERT( my->_key != empty_pub );
         public_key_point_data dat;
+        if( my->_key == empty_pub )
+        {
+            // Empty key serializes as all-zero point
+            memset( dat.data(), 0, dat.size() );
+            return dat;
+        }
         unsigned int pk_len = my->_key.size();
         memcpy( dat.data(), my->_key.data(), pk_len );
         FC_ASSERT( secp256k1_ec_pubkey_decompress( detail::_get_context(), dat.data(), (int*) &pk_len ) );
