@@ -133,6 +133,10 @@ inline void trim_stats( std::vector<double>& v, size_t crop_each_tail,
 // operand state for this iteration. Put operand selection/copying there so
 // both classes execute the timed operation on data in the same memory region
 // (removing cache-layout bias between a hot fixed key and a random key pool).
+// Both classes must also use equal-footprint pools (same number of slots and
+// bytes accessed by prepare): a single fixed case vs a large random pool
+// leaves different cache state when the timed region starts and produces
+// spurious fixed-vs-random differences.
 template <typename Prepare, typename Op>
 timing_result measure_prepared( const char* name, size_t iterations,
                                 Prepare&& prepare, Op&& op,

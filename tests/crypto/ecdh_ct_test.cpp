@@ -13,6 +13,7 @@
 #include "ecdh_ct_vectors.hpp"
 #include "dudect_harness.hpp"
 
+#include <array>
 #include <cstring>
 #include <iostream>
 #include <vector>
@@ -95,15 +96,23 @@ BOOST_AUTO_TEST_CASE( ecdh_timing_constant )
       return;
 
    using namespace fc::ecc;
+   constexpr size_t POOL = 32;
    const auto fixed_peer = fc::ecc::private_key::regenerate( fc::sha256::hash( "ecdh_peer_seed" ) );
    const auto peer_pub = fixed_peer.get_public_key();
    const auto fixed_sk = fc::ecc::private_key::regenerate( fc::sha256::hash( "ecdh_fixed_seed" ) );
 
-   constexpr size_t POOL = 32;
+   // Equal-footprint fixed and random key pools so prepare() touches the
+   // same number of cache lines in both dudect classes.
+   std::vector<fc::ecc::private_key> fixed_keys;
+   fixed_keys.reserve( POOL );
+   for ( size_t i = 0; i < POOL; ++i )
+      fixed_keys.push_back( fixed_sk );
    std::vector<fc::ecc::private_key> random_keys;
    random_keys.reserve( POOL );
    for ( size_t i = 0; i < POOL; ++i )
       random_keys.push_back( fc::ecc::private_key::generate() );
+   std::array<const std::vector<fc::ecc::private_key>*, 2> pools{
+       &fixed_keys, &random_keys };
 
    uint64_t rng = 0xABCDEF0123456789ULL;
    fc::ecc::private_key scratch = fixed_sk;
@@ -111,9 +120,10 @@ BOOST_AUTO_TEST_CASE( ecdh_timing_constant )
    const dudect_pq::timing_result result = dudect_pq::measure_prepared(
        "secp256k1 ECDH", samples,
        [&]( bool fixed ) -> fc::ecc::private_key* {
-          scratch = fixed ? fixed_sk
-                          : random_keys[static_cast<size_t>(
-                                dudect_pq::splitmix64( rng ) % random_keys.size() )];
+          const size_t idx =
+              static_cast<size_t>( dudect_pq::splitmix64( rng ) % POOL );
+          const auto& src = ( *pools[static_cast<size_t>( !fixed )] )[idx];
+          scratch = src;
           return &scratch;
        },
        [&]( fc::ecc::private_key* sk, bool ) -> unsigned char {

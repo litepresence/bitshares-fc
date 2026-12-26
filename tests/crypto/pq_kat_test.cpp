@@ -262,10 +262,18 @@ BOOST_AUTO_TEST_CASE( mldsa87_constant_time_test )
                                       't', 'i', 'm', 'e' } );
    const fc::mldsa87_private_key fixed_key = fc::mldsa87_private_key::generate();
    constexpr size_t POOL = 32;
+   // Equal-footprint fixed and random key pools so prepare() reads the same
+   // amount of key material in both dudect classes.
+   std::vector<fc::mldsa87_private_key> fixed_keys;
+   fixed_keys.reserve( POOL );
+   for ( size_t i = 0; i < POOL; ++i )
+      fixed_keys.push_back( fixed_key );
    std::vector<fc::mldsa87_private_key> random_keys;
    random_keys.reserve( POOL );
    for ( size_t i = 0; i < POOL; ++i )
       random_keys.push_back( fc::mldsa87_private_key::generate() );
+   std::array<const std::vector<fc::mldsa87_private_key>*, 2> pools{
+       &fixed_keys, &random_keys };
 
    uint64_t rng = 0x123456789ABCDEF0ULL;
    fc::mldsa87_private_key scratch = fixed_key;
@@ -273,10 +281,9 @@ BOOST_AUTO_TEST_CASE( mldsa87_constant_time_test )
    const dudect_pq::timing_result result = dudect_pq::measure_prepared(
        "ML-DSA-87 Sign (constant_time_test)", samples,
        [&]( bool fixed ) -> fc::mldsa87_private_key* {
-          const fc::mldsa87_private_key& src =
-              fixed ? fixed_key
-                    : random_keys[static_cast<size_t>(
-                          dudect_pq::splitmix64( rng ) % random_keys.size() )];
+          const size_t idx = static_cast<size_t>(
+              dudect_pq::splitmix64( rng ) % POOL );
+          const auto& src = ( *pools[static_cast<size_t>( !fixed )] )[idx];
           scratch = src;
           (void)scratch.sign( message );
           return &scratch;

@@ -43,10 +43,18 @@ BOOST_AUTO_TEST_CASE( mldsa_sign_timing_constant )
 
    std::vector<char> message( 100, 'x' );
    const mldsa87_private_key fixed_key = mldsa87_private_key::generate();
+   // Equal-footprint fixed and random key pools so prepare() reads the same
+   // amount of key material in both dudect classes.
+   std::vector<mldsa87_private_key> fixed_keys;
+   fixed_keys.reserve( RANDOM_POOL_SIZE );
+   for ( size_t i = 0; i < RANDOM_POOL_SIZE; ++i )
+      fixed_keys.push_back( fixed_key );
    std::vector<mldsa87_private_key> random_keys;
    random_keys.reserve( RANDOM_POOL_SIZE );
    for ( size_t i = 0; i < RANDOM_POOL_SIZE; ++i )
       random_keys.push_back( mldsa87_private_key::generate() );
+   std::array<const std::vector<mldsa87_private_key>*, 2> pools{
+       &fixed_keys, &random_keys };
 
    uint64_t rng = 0x1111222233334444ULL;
    mldsa87_private_key scratch = fixed_key;
@@ -54,9 +62,9 @@ BOOST_AUTO_TEST_CASE( mldsa_sign_timing_constant )
    const timing_result result = measure_prepared(
        "ML-DSA-87 Sign", samples,
        [&]( bool fixed ) -> mldsa87_private_key* {
-          const mldsa87_private_key& src =
-              fixed ? fixed_key
-                    : random_keys[static_cast<size_t>( splitmix64( rng ) % random_keys.size() )];
+          const size_t idx = static_cast<size_t>(
+              splitmix64( rng ) % RANDOM_POOL_SIZE );
+          const auto& src = ( *pools[static_cast<size_t>( !fixed )] )[idx];
           scratch = src;
           // Warm the cached EVP_PKEY for the scratch object outside the timer.
           (void)scratch.sign( message );
@@ -76,6 +84,11 @@ BOOST_AUTO_TEST_CASE( mlkem_encaps_timing_constant )
 
    const auto fixed_kp = mlkem1024_keypair();
    const mlkem_encapsulation_key fixed_ek = fixed_kp.first;
+   // Equal-footprint fixed and random encapsulation-key pools.
+   std::vector<mlkem_encapsulation_key> fixed_eks;
+   fixed_eks.reserve( RANDOM_POOL_SIZE );
+   for ( size_t i = 0; i < RANDOM_POOL_SIZE; ++i )
+      fixed_eks.push_back( fixed_ek );
    std::vector<mlkem_encapsulation_key> random_eks;
    random_eks.reserve( RANDOM_POOL_SIZE );
    std::vector<std::pair<mlkem_encapsulation_key, mlkem_decapsulation_key>> keep_alive;
@@ -85,6 +98,8 @@ BOOST_AUTO_TEST_CASE( mlkem_encaps_timing_constant )
       keep_alive.push_back( mlkem1024_keypair() );
       random_eks.push_back( keep_alive.back().first );
    }
+   std::array<const std::vector<mlkem_encapsulation_key>*, 2> pools{
+       &fixed_eks, &random_eks };
 
    uint64_t rng = 0x5555666677778888ULL;
    mlkem_encapsulation_key scratch;
@@ -92,9 +107,9 @@ BOOST_AUTO_TEST_CASE( mlkem_encaps_timing_constant )
    const timing_result result = measure_prepared(
        "ML-KEM-1024 Encaps", samples,
        [&]( bool fixed ) -> mlkem_encapsulation_key* {
-          const mlkem_encapsulation_key& src =
-              fixed ? fixed_ek
-                    : random_eks[static_cast<size_t>( splitmix64( rng ) % random_eks.size() )];
+          const size_t idx = static_cast<size_t>(
+              splitmix64( rng ) % RANDOM_POOL_SIZE );
+          const auto& src = ( *pools[static_cast<size_t>( !fixed )] )[idx];
           scratch = src;
           // Warm the cached EVP_PKEY/EVP_PKEY_CTX outside the timer so the
           // timed call uses identical memory and cache state in both classes.
@@ -120,15 +135,27 @@ BOOST_AUTO_TEST_CASE( mlkem_decaps_timing_constant )
       std::vector<char>       ciphertext;
    };
 
-   std::vector<decaps_case> cases;
-   cases.reserve( RANDOM_POOL_SIZE + 1 );
-   for ( size_t i = 0; i <= RANDOM_POOL_SIZE; ++i )
+   auto fixed_kp = mlkem1024_keypair();
+   auto fixed_enc = mlkem1024_encaps( fixed_kp.first );
+   const decaps_case fixed_case{ std::move( fixed_kp.second ),
+                                 std::move( fixed_enc.ciphertext ) };
+
+   // Equal-footprint fixed and random decapsulation-case pools.
+   std::vector<decaps_case> fixed_cases;
+   fixed_cases.reserve( RANDOM_POOL_SIZE );
+   for ( size_t i = 0; i < RANDOM_POOL_SIZE; ++i )
+      fixed_cases.push_back( fixed_case );
+   std::vector<decaps_case> random_cases;
+   random_cases.reserve( RANDOM_POOL_SIZE );
+   for ( size_t i = 0; i < RANDOM_POOL_SIZE; ++i )
    {
       auto kp = mlkem1024_keypair();
       auto enc = mlkem1024_encaps( kp.first );
-      cases.push_back( decaps_case{ std::move( kp.second ), std::move( enc.ciphertext ) } );
+      random_cases.push_back( decaps_case{ std::move( kp.second ),
+                                           std::move( enc.ciphertext ) } );
    }
-   const decaps_case fixed_case = cases.front();
+   std::array<const std::vector<decaps_case>*, 2> pools{
+       &fixed_cases, &random_cases };
 
    uint64_t rng = 0x9999AAAABBBBCCCCULL;
    mlkem_decapsulation_key scratch_dk = fixed_case.dk;
@@ -137,9 +164,9 @@ BOOST_AUTO_TEST_CASE( mlkem_decaps_timing_constant )
    const timing_result result = measure_prepared(
        "ML-KEM-1024 Decaps", samples,
        [&]( bool fixed ) -> int {
-          const decaps_case& c =
-              fixed ? fixed_case
-                    : cases[static_cast<size_t>( splitmix64( rng ) % cases.size() )];
+          const size_t idx = static_cast<size_t>(
+              splitmix64( rng ) % RANDOM_POOL_SIZE );
+          const decaps_case& c = ( *pools[static_cast<size_t>( !fixed )] )[idx];
           scratch_dk = c.dk;
           scratch_ct = c.ciphertext;
           // Warm the cached EVP_PKEY/EVP_PKEY_CTX outside the timer.
@@ -184,6 +211,20 @@ BOOST_AUTO_TEST_CASE( hybrid_combiner_timing_constant )
           make_bytes( material_rng, 32, 0x55 ) } );
    }
 
+   // Build a fixed pool of the same size and layout as the random pool.
+   // Both classes then select a uniformly random slot and copy the same
+   // number of bytes from the same cache footprint inside prepare(). A
+   // single fixed case would keep only ~5 vectors hot in L1 while the
+   // random class cycles through 128 cases, biasing the timed op's cache
+   // state by class even though the timed inputs live in scratch buffers.
+   std::vector<hybrid_case> fixed_cases;
+   fixed_cases.reserve( RANDOM_HYBRID_CASES );
+   for ( size_t i = 0; i < RANDOM_HYBRID_CASES; ++i )
+      fixed_cases.push_back( fixed_case );
+
+   std::array<const std::vector<hybrid_case>*, 2> pools{
+       &fixed_cases, &random_cases };
+
    uint64_t rng = 0x0F0E0D0C0B0A0908ULL;
    std::vector<char> scratch_classical( 32 );
    std::vector<char> scratch_pq( 32 );
@@ -194,10 +235,9 @@ BOOST_AUTO_TEST_CASE( hybrid_combiner_timing_constant )
    const timing_result result = measure_prepared(
        "Hybrid SP 800-56C Combiner", samples,
        [&]( bool fixed ) -> int {
-          const hybrid_case& c =
-              fixed ? fixed_case
-                    : random_cases[static_cast<size_t>( splitmix64( rng ) %
-                                                        random_cases.size() )];
+          const size_t idx =
+              static_cast<size_t>( splitmix64( rng ) % RANDOM_HYBRID_CASES );
+          const hybrid_case& c = ( *pools[static_cast<size_t>( !fixed )] )[idx];
           // Copy into one reused set of buffers before the timer so both
           // classes hit the same cache lines during the combiner.
           std::copy( c.classical.begin(), c.classical.end(), scratch_classical.begin() );
