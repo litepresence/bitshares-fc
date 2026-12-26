@@ -46,6 +46,7 @@ add_executable( all_tests all_tests.cpp
                           crypto/pq_acvp_kat_test.cpp
                            crypto/argon2id_tier_test.cpp
                           crypto/pq_verifier_test.cpp
+                          crypto/pq_dual_verifier_test.cpp
                           crypto/varint_encoding_test.cpp
                           io/json_tests.cpp
                           io/stream_tests.cpp
