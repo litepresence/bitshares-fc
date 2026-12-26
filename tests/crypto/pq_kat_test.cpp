@@ -25,6 +25,14 @@ static bool should_run_pq_timing_tests()
    return env && std::string(env) == "1";
 }
 
+// CI can set BTS_RUN_PQ_TIMING_TESTS=require to fail-loud when timing tests
+// are mandatory but cannot run, instead of silently skipping them.
+static bool require_pq_timing_tests()
+{
+   const char* env = std::getenv("BTS_RUN_PQ_TIMING_TESTS");
+   return env && std::string(env) == "require";
+}
+
 // ---------------------------------------------------------------------------
 // ML-DSA-87 KAT
 // ---------------------------------------------------------------------------
@@ -231,7 +239,10 @@ BOOST_AUTO_TEST_CASE( mldsa87_constant_time_test )
     // dudect-style test comparing timing of signing with two different
     // keys.
     if (!should_run_pq_timing_tests()) {
-        BOOST_TEST_MESSAGE("ML-DSA-87 constant-time test skipped (set BTS_RUN_PQ_TIMING_TESTS=1 to run)");
+        BOOST_TEST_MESSAGE("PQ_TIMING_SKIP: mldsa87_constant_time_test (BTS_RUN_PQ_TIMING_TESTS != 1)");
+        if (require_pq_timing_tests()) {
+            BOOST_FAIL("PQ timing tests required but BTS_RUN_PQ_TIMING_TESTS != 1");
+        }
         return;
     }
     auto kp1 = fc::mldsa87_private_key::generate();

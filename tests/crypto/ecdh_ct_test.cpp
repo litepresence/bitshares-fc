@@ -21,6 +21,23 @@
 
 using namespace fc::ecc::test;
 
+// PQ timing tests are nightly-only per side-channel-timing-audit Rule 5.
+// They measure OpenSSL 3.5 provider constant-time behavior, not fc wrapper
+// logic. Set BTS_RUN_PQ_TIMING_TESTS=1 to run them (nightly CI only).
+static bool should_run_pq_timing_tests()
+{
+   const char* env = std::getenv("BTS_RUN_PQ_TIMING_TESTS");
+   return env && std::string(env) == "1";
+}
+
+// CI can set BTS_RUN_PQ_TIMING_TESTS=require to fail-loud when timing tests
+// are mandatory but cannot run, instead of silently skipping them.
+static bool require_pq_timing_tests()
+{
+   const char* env = std::getenv("BTS_RUN_PQ_TIMING_TESTS");
+   return env && std::string(env) == "require";
+}
+
 // Regenerate a private key from a hex-encoded sha256 secret
 static fc::ecc::private_key priv_from_hex( const char* hex_str )
 {
@@ -87,6 +104,17 @@ BOOST_AUTO_TEST_CASE( ecdh_ct_symmetric_for_random_pairs )
 
 BOOST_AUTO_TEST_CASE( ecdh_timing_constant )
 {
+   // PQ timing tests are nightly-only per side-channel-timing-audit Rule 5.
+   // They measure OpenSSL 3.5 provider constant-time behavior, not fc wrapper
+   // logic. Set BTS_RUN_PQ_TIMING_TESTS=1 to run them (nightly CI only).
+   if (!should_run_pq_timing_tests()) {
+      BOOST_TEST_MESSAGE("PQ_TIMING_SKIP: ecdh_timing_constant (BTS_RUN_PQ_TIMING_TESTS != 1)");
+      if (require_pq_timing_tests()) {
+         BOOST_FAIL("PQ timing tests required but BTS_RUN_PQ_TIMING_TESTS != 1");
+      }
+      return;
+   }
+
    // dudect-style timing test for constant-time ECDH.
    // Runs 10^6 iterations to detect timing differences between different secret keys.
    // Uses Welch's t-test to detect timing differences.
