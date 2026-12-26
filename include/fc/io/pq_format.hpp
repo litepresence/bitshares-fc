@@ -91,8 +91,17 @@ namespace fc {
       template<typename Visitor>
       static void visit( const Visitor& v )
       {
-         typedef decltype(type::value) member_type;
-         v.template operator()< member_type, type, &type::value >( "value" );
+         // GOV-13: pq_gated fields are only visible through reflection
+         // (to_variant/from_variant) when the ambient format is current.
+         // In legacy format they emit zero bytes and are invisible to JSON
+         // / RPC serialization, matching the raw::pack gating behavior.
+         if ( fc::raw::get_pq_format() == fc::raw::pq_format::current )
+         {
+            typedef decltype(type::value) member_type;
+            v.template operator()< member_type, type, &type::value >( "value" );
+         }
+         // legacy: skip value entirely (zero bytes), so pq_gated fields do
+         // not appear in variant output under legacy format.
       }
    };
 }
