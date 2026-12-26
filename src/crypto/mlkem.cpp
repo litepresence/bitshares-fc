@@ -636,13 +636,11 @@ mlkem_decapsulation_key mlkem_decapsulation_key::from_seed( const std::array<uns
    dk._ek = std::move( kp.first );
    dk._data = std::move( kp.second );
 #elif defined(FC_PQ_BACKEND_AWSLC)
-   auto kp = detail::aws_lc_mlkem1024_keypair();
-   dk._ek = std::move( kp.first );
-   dk._data = std::move( kp.second );
+   FC_THROW_EXCEPTION( fc::exception,
+                       "mlkem_decapsulation_key::from_seed: seed-based keygen is not supported on the AWS-LC backend" );
 #elif defined(FC_PQ_BACKEND_LIBOQS)
-   auto kp = detail::liboqs_mlkem1024_keypair();
-   dk._ek = std::move( kp.first );
-   dk._data = std::move( kp.second );
+   FC_THROW_EXCEPTION( fc::exception,
+                       "mlkem_decapsulation_key::from_seed: seed-based keygen is not supported on the liboqs backend" );
 #else
    FC_THROW_EXCEPTION( fc::exception,
                        "mlkem_decapsulation_key::from_seed: no PQ backend enabled" );
