@@ -104,7 +104,7 @@ inline bool              aws_lc_slhdsa_verify( slhdsa_variant v,
 
 inline bool aws_lc_slhdsa_available( slhdsa_variant v )
 {
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
    if ( !awsllc )
       return false;
 
@@ -129,7 +129,7 @@ inline std::vector<char> aws_lc_slhdsa_sign( slhdsa_variant v,
                                               size_t& context_slot )
 {
    (void)context_slot; // AWS-LC SLH-DSA does not use context slot
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
    if ( !awsllc )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: AWS-LC provider not available" );
 
@@ -188,7 +188,7 @@ inline bool aws_lc_slhdsa_verify( slhdsa_variant v,
                                    const std::vector<char>& msg,
                                    const std::vector<char>& sig )
 {
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "awsllc" );
+   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
    if ( !awsllc )
       return false;
 
