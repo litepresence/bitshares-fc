@@ -1,6 +1,9 @@
 #include <fc/crypto/pq_verifier.hpp>
 #include <fc/crypto/sha256.hpp>
+#include <fc/crypto/hybrid.hpp>
+#include <fc/crypto/pq_types.hpp>
 #include <fc/log/logger.hpp>
+#include <map>
 #include <openssl/evp.h>
 #include <openssl/provider.h>
 
@@ -195,6 +198,89 @@ bool pq_single_verify(
    const std::vector<char>&  signature )
 {
    return detail::primary_backend_verify( pk, message, signature );
+}
+
+//------------------------------------------------------------------------------
+// GOV-14: PQ signature codec registry implementation
+//
+// Codec verify functions for registered PQ signature tags.
+//------------------------------------------------------------------------------
+
+namespace {
+
+// Verify tag 0 (ML-DSA-87) PQ leg: create public key from raw data and call
+// the primary backend verifier.
+bool verify_ml_dsa_87_leg(
+   const std::vector<char>& pk_data,
+   const std::vector<char>& message,
+   const std::vector<char>& signature )
+{
+   fc::mldsa87_public_key pk( pk_data );
+   return fc::pq_single_verify( pk, message, signature );
+}
+
+// Verify tag 3 (Hybrid) PQ leg: parse the hybrid envelope, extract the
+// ML-DSA-87 signature, and verify it against the hybrid leg digest (message).
+bool verify_hybrid_pq_leg(
+   const std::vector<char>& pk_data,
+   const std::vector<char>& message,  // hybrid_leg_digest (32 bytes)
+   const std::vector<char>& signature )  // full hybrid envelope (4692 bytes)
+{
+   fc::hybrid_signature hyb( signature );
+   fc::mldsa87_public_key pk( pk_data );
+   return fc::pq_single_verify( pk, message, hyb.mldsa87_signature() );
+}
+
+// Verify tag 1 (ML-DSA-65 reserved) and tag 2 (SLH-DSA agility): always
+// reject. These tags are reserved/agility and must never contribute weight.
+bool verify_reject_leg(
+   const std::vector<char>& /*pk_data*/,
+   const std::vector<char>& /*message*/,
+   const std::vector<char>& /*signature*/ )
+{
+   return false;
+}
+
+} // anonymous namespace
+
+// Compile-time codec table: single source of truth for PQ signature sizes.
+// Used for static_assert checks and to build the runtime registry.
+constexpr pq_signature_codec pq_codec_table[] = {
+   { 0, fc::ML_DSA_87_SIGNATURE_SIZE, &verify_ml_dsa_87_leg },
+   { 1, 0, &verify_reject_leg },      // ML-DSA-65: reserved, never accept
+   { 2, 0, &verify_reject_leg },      // SLH-DSA: agility, not for account keys
+   { 3, fc::HYBRID_SIGNATURE_SIZE, &verify_hybrid_pq_leg },
+};
+constexpr size_t pq_codec_table_size = sizeof( pq_codec_table ) / sizeof( pq_codec_table[0] );
+
+const std::map<uint8_t, pq_signature_codec>& pq_codec_registry::registry()
+{
+   static const std::map<uint8_t, pq_signature_codec> reg = [] {
+      std::map<uint8_t, pq_signature_codec> m;
+      for ( size_t i = 0; i < pq_codec_table_size; ++i )
+         m.emplace( pq_codec_table[i].tag, pq_codec_table[i] );
+      return m;
+   }();
+   return reg;
+}
+
+const pq_signature_codec& pq_codec_registry::lookup( uint8_t tag )
+{
+   auto it = registry().find( tag );
+   if ( it == registry().end() )
+      FC_THROW_EXCEPTION( fc::exception,
+                          "PQ signature tag ${t} is not registered in the codec registry",
+                          ("t", (int)tag) );
+   return it->second;
+}
+
+bool pq_codec_registry::verify_leg( uint8_t tag,
+                                    const std::vector<char>& pk_data,
+                                    const std::vector<char>& message,
+                                    const std::vector<char>& signature )
+{
+   const auto& codec = lookup( tag );
+   return codec.verify_leg( pk_data, message, signature );
 }
 
 } // namespace fc
