@@ -6,6 +6,11 @@
 #include <map>
 #include <openssl/evp.h>
 #include <openssl/provider.h>
+// Dedicated libctx/provider loader for the AWS-LC second backend. Harmless when
+// AWS-LC is absent (aws_lc_provider_available() returns false); included for
+// every dual-verifier build so the REQUIRED branch compiles regardless of which
+// secondary macro is defined.
+#include "aws_lc_provider.hpp"
 
 #if defined(FC_PQ_BACKEND_LIBOQS)
 #include <oqs/sig.h>
@@ -56,9 +61,9 @@ inline bool secondary_backend_verify(
 // AWS-LC native ML-DSA-87 verify (truly independent implementation)
 // Available when built with FC_PQ_BACKEND_AWSLC or as secondary backend for dual verification
 #elif defined(FC_PQ_BACKEND_AWSLC) || defined(FC_PQ_REQUIRE_DUAL_VERIFIER)
-inline bool aws_lc_mldsa87_verify( const std::vector<char>& pk,
-                                   const std::vector<char>& msg,
-                                   const std::vector<char>& sig );
+bool aws_lc_mldsa87_verify( const std::vector<char>& pk,
+                            const std::vector<char>& msg,
+                            const std::vector<char>& sig );
 
 inline bool secondary_backend_verify(
    const mldsa87_public_key& pk,
@@ -133,11 +138,13 @@ bool dual_verification_available()
       return false;
    OQS_SIG_free( oqs_sig );
 #elif defined(FC_PQ_BACKEND_AWSLC) || defined(FC_PQ_REQUIRE_DUAL_VERIFIER)
-   // Check if AWS-LC provider is available (secondary backend for dual verification)
-   static const OSSL_PROVIDER* aws_lc_provider = OSSL_PROVIDER_load( nullptr, "aws-lc" );
-   if ( !aws_lc_provider )
-      return false;  // Secondary backend not available at runtime
-   return true;
+   // Check if AWS-LC provider is available in its dedicated library context.
+   // A provider loaded only into the default libctx can be shadowed by, or
+   // share state with, the primary OpenSSL provider, so require the explicit
+   // isolated context and fail closed when it is absent.
+   if ( !detail::aws_lc_provider_available() )
+      return false;
+   return detail::aws_lc_algorithm_available( "ML-DSA-87" );
 #endif
    return true;
 #else

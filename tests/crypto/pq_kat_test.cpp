@@ -7,31 +7,19 @@
 #include <fc/crypto/aes_gcm.hpp>
 #include <fc/crypto/argon2id.hpp>
 #include <fc/crypto/pq_types.hpp>
+#include <fc/crypto/hex.hpp>
 #include <fc/exception/exception.hpp>
 
 #include <cstring>
 #include <iostream>
 #include <array>
-#include <chrono>
-#include <cstdlib>
 #include <string>
+
+#include "dudect_harness.hpp"
 
 // PQ timing tests are nightly-only per side-channel-timing-audit Rule 5.
 // They measure OpenSSL 3.5 provider constant-time behavior. Set
 // BTS_RUN_PQ_TIMING_TESTS=1 to run them (nightly CI only).
-static bool should_run_pq_timing_tests()
-{
-   const char* env = std::getenv("BTS_RUN_PQ_TIMING_TESTS");
-   return env && std::string(env) == "1";
-}
-
-// CI can set BTS_RUN_PQ_TIMING_TESTS=require to fail-loud when timing tests
-// are mandatory but cannot run, instead of silently skipping them.
-static bool require_pq_timing_tests()
-{
-   const char* env = std::getenv("BTS_RUN_PQ_TIMING_TESTS");
-   return env && std::string(env) == "require";
-}
 
 // ---------------------------------------------------------------------------
 // ML-DSA-87 KAT
@@ -98,6 +86,14 @@ BOOST_AUTO_TEST_CASE( hybrid_kat_test )
    auto derived_size = derived.size();
    BOOST_CHECK( derived_size == 32 );
 
+   // Pinned RFC 5869 HKDF-SHA-384 vector (IKM = 01020304050607, empty salt,
+   // info = "ctx" || "user" || "verify"), computed by
+   // tooling/gen_hybrid_combiner_vector.py and stored in
+   // build/G08_F5_hybrid_reference.txt.
+   BOOST_CHECK_EQUAL(
+       fc::to_hex( derived.data(), derived.size() ),
+       std::string( "3c6c583eef383783a499eb22d5a750fc3a90c22d4d542e596a5b3a469dd9a154" ) );
+
    // Deterministic: same inputs => same output.
    auto derived2 = fc::hybrid_sp800_56c_combine( classical, pq, context, party_u, party_v, 32 );
    auto derived2_size = derived2.size();
@@ -110,6 +106,29 @@ BOOST_AUTO_TEST_CASE( hybrid_kat_test )
    auto pq_only_size = pq_only.size();
    BOOST_CHECK( pq_only_size == 32 );
    BOOST_CHECK( pq_only != derived ); // different IKM => different output
+   BOOST_CHECK_EQUAL(
+       fc::to_hex( pq_only.data(), pq_only.size() ),
+       std::string( "047049ab0d8588ed44b5d1ce5e02f9ec49a9844c025c0b3660fba7f061bafa1a" ) );
+
+   // 48-byte output with multi-block HKDF expansion.
+   std::vector<char> classical48, pq48;
+   for ( int i = 0; i < 32; ++i )
+   {
+      classical48.push_back( static_cast<char>( i ) );
+      pq48.push_back( static_cast<char>( i + 0x20 ) );
+   }
+   const std::string kdf_ctx = "BTS-PQ-1/context";
+   const std::string kdf_u = "party-u";
+   const std::string kdf_v = "party-v";
+   auto derived48 = fc::hybrid_sp800_56c_combine(
+       classical48, pq48,
+       std::vector<char>( kdf_ctx.begin(), kdf_ctx.end() ),
+       std::vector<char>( kdf_u.begin(), kdf_u.end() ),
+       std::vector<char>( kdf_v.begin(), kdf_v.end() ), 48 );
+   BOOST_CHECK_EQUAL(
+       fc::to_hex( derived48.data(), derived48.size() ),
+       std::string( "5e78b360ec0334ddd94e634a65dfe350d9f74199883054e4ba6c3ad8b9950787"
+                    "db3733bed80bf2ba1472ab545cc4e35e" ) );
 
    // output_len > 48 must throw.
    BOOST_CHECK_THROW( fc::hybrid_sp800_56c_combine( classical, pq, context, party_u, party_v, 49 ),
@@ -234,66 +253,37 @@ BOOST_AUTO_TEST_CASE( hybrid_signature_test )
 // ---------------------------------------------------------------------------
 BOOST_AUTO_TEST_CASE( mldsa87_constant_time_test )
 {
-    // Constant-time signing test: ML-DSA signing must not leak timing
-    // information that could reveal the private key. This is a basic
-    // dudect-style test comparing timing of signing with two different
-    // keys.
-    if (!should_run_pq_timing_tests()) {
-        BOOST_TEST_MESSAGE("PQ_TIMING_SKIP: mldsa87_constant_time_test (BTS_RUN_PQ_TIMING_TESTS != 1)");
-        if (require_pq_timing_tests()) {
-            BOOST_FAIL("PQ timing tests required but BTS_RUN_PQ_TIMING_TESTS != 1");
-        }
-        return;
-    }
-    auto kp1 = fc::mldsa87_private_key::generate();
-   auto kp2 = fc::mldsa87_private_key::generate();
+   // Fixed-vs-random dudect test: ML-DSA signing must not leak timing that
+   // could reveal the private key. See dudect_harness.hpp for methodology.
+   if ( dudect_pq::timing_skip( "mldsa87_constant_time_test" ) )
+      return;
 
-   std::vector<char> message( { 'c', 'o', 'n', 's', 't', 'a', 'n', 't', '-',
-                                't', 'i', 'm', 'e' } );
+   const std::vector<char> message( { 'c', 'o', 'n', 's', 't', 'a', 'n', 't', '-',
+                                      't', 'i', 'm', 'e' } );
+   const fc::mldsa87_private_key fixed_key = fc::mldsa87_private_key::generate();
+   constexpr size_t POOL = 32;
+   std::vector<fc::mldsa87_private_key> random_keys;
+   random_keys.reserve( POOL );
+   for ( size_t i = 0; i < POOL; ++i )
+      random_keys.push_back( fc::mldsa87_private_key::generate() );
 
-   // Run 1000 sign operations with each key and record timing
-   const int iterations = 1000;
-   std::vector<long long> times_k1( iterations );
-   std::vector<long long> times_k2( iterations );
-
-   for (int i = 0; i < iterations; ++i) {
-      auto start = std::chrono::high_resolution_clock::now();
-      kp1.sign( message );
-      auto end = std::chrono::high_resolution_clock::now();
-      times_k1[i] = std::chrono::duration_cast<std::chrono::nanoseconds>( end - start ).count();
-   }
-
-   for (int i = 0; i < iterations; ++i) {
-      auto start = std::chrono::high_resolution_clock::now();
-      kp2.sign( message );
-      auto end = std::chrono::high_resolution_clock::now();
-      times_k2[i] = std::chrono::duration_cast<std::chrono::nanoseconds>( end - start ).count();
-   }
-
-   // Compute means
-   long long sum1 = 0, sum2 = 0;
-   for (int i = 0; i < iterations; ++i) {
-      sum1 += times_k1[i];
-      sum2 += times_k2[i];
-   }
-   double mean1 = static_cast<double>(sum1) / iterations;
-   double mean2 = static_cast<double>(sum2) / iterations;
-
-   // Compute standard deviations
-   double var1 = 0, var2 = 0;
-   for (int i = 0; i < iterations; ++i) {
-      var1 += (times_k1[i] - mean1) * (times_k1[i] - mean1);
-      var2 += (times_k2[i] - mean2) * (times_k2[i] - mean2);
-   }
-   double std1 = std::sqrt( var1 / iterations );
-   double std2 = std::sqrt( var2 / iterations );
-
-   // If means differ by more than 3 standard deviations, potential timing leak
-   double mean_diff = std::abs( mean1 - mean2 );
-   double combined_std = std::sqrt( std1*std1/iterations + std2*std2/iterations );
-   BOOST_TEST_MESSAGE( "ML-DSA sign timing: key1 mean=" << mean1 << " ns, key2 mean=" << mean2
-                       << " ns, combined_std=" << combined_std << " ns" );
-
-   // Timing difference should not exceed 5 standard deviations (significant leakage indicator)
-   BOOST_CHECK( mean_diff < 5 * combined_std );
+   uint64_t rng = 0x123456789ABCDEF0ULL;
+   fc::mldsa87_private_key scratch = fixed_key;
+   const size_t samples = dudect_pq::timing_samples( 20000 );
+   const dudect_pq::timing_result result = dudect_pq::measure_prepared(
+       "ML-DSA-87 Sign (constant_time_test)", samples,
+       [&]( bool fixed ) -> fc::mldsa87_private_key* {
+          const fc::mldsa87_private_key& src =
+              fixed ? fixed_key
+                    : random_keys[static_cast<size_t>(
+                          dudect_pq::splitmix64( rng ) % random_keys.size() )];
+          scratch = src;
+          (void)scratch.sign( message );
+          return &scratch;
+       },
+       [&]( fc::mldsa87_private_key* sk, bool ) -> unsigned char {
+          const std::vector<char> sig = sk->sign( message );
+          return sig.empty() ? 0 : static_cast<unsigned char>( sig[0] );
+       } );
+   dudect_pq::check_constant_time( result );
 }

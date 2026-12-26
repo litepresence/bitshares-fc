@@ -27,8 +27,8 @@ BOOST_AUTO_TEST_CASE( both_backends_agree_on_kat )
 
    // The primary backend must accept a valid FIPS 204 signature. If the
    // secondary disagrees, the framework must report and count it; it must
-   // never be silently accepted. (The pinned liboqs 0.11.0 implements draft
-   // ML-DSA, so a disagreement is the expected state in a liboqs build.)
+   // never be silently accepted. liboqs >= 0.12 implements final FIPS 204
+   // ML-DSA and agrees with OpenSSL 3.5 on valid signatures.
    auto result = fc::pq_dual_verify( pk, message, sig );
    BOOST_CHECK( result.primary );
    if ( result.available && result.secondary )
