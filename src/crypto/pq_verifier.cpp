@@ -178,7 +178,7 @@ verify_result pq_dual_verify(
    if ( result.available && result.primary != result.secondary )
    {
       ++pq_verifier_disagreement_count;
-      wlog( "PQ dual verifier disagreement: primary=${p}, secondary=${s}",
+      elog( "PQ dual verifier disagreement: primary=${p}, secondary=${s}",
             ("p", result.primary)("s", result.secondary) );
    }
 

@@ -32,13 +32,11 @@ struct verify_result {
 
    // Verification succeeded.
    //   - When dual verification is required and available: both backends true.
-   //   - When dual verification is required but not available: primary backend true.
+   //   - When dual verification is required but not available: verification fails closed (false).
    //   - When dual verification is not required: primary backend returned true.
    bool verified() const {
       if (dual_verification_required()) {
-         if (!available)
-            return primary;  // Fall back to primary-only when secondary unavailable
-         return primary && secondary;
+         return available && primary && secondary;
       }
       return primary;
    }

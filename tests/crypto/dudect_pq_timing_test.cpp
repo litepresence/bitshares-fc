@@ -28,6 +28,14 @@ static bool should_run_pq_timing_tests()
    return env && std::string(env) == "1";
 }
 
+// CI can set BTS_RUN_PQ_TIMING_TESTS=require to fail-loud when timing tests
+// are mandatory but cannot run, instead of silently skipping them.
+static bool require_pq_timing_tests()
+{
+   const char* env = std::getenv("BTS_RUN_PQ_TIMING_TESTS");
+   return env && std::string(env) == "require";
+}
+
 static double welch_p_value(const std::vector<double>& a, const std::vector<double>& b) {
     size_t n = a.size();
     double mean_a = 0, mean_b = 0;
@@ -88,7 +96,10 @@ void run_timing_test(const char* name, FnA&& fn_a, FnB&& fn_b, int iterations = 
 BOOST_AUTO_TEST_CASE( mldsa_sign_timing_constant ) {
     using namespace fc;
     if (!should_run_pq_timing_tests()) {
-        BOOST_TEST_MESSAGE("ML-DSA-87 Sign timing test skipped (set BTS_RUN_PQ_TIMING_TESTS=1 to run)");
+        BOOST_TEST_MESSAGE("PQ_TIMING_SKIP: mldsa_sign_timing_constant (BTS_RUN_PQ_TIMING_TESTS != 1)");
+        if (require_pq_timing_tests()) {
+            BOOST_FAIL("PQ timing tests required but BTS_RUN_PQ_TIMING_TESTS != 1");
+        }
         return;
     }
     auto sk1 = mldsa87_private_key::generate();
@@ -105,7 +116,10 @@ BOOST_AUTO_TEST_CASE( mldsa_sign_timing_constant ) {
 BOOST_AUTO_TEST_CASE( mlkem_encaps_timing_constant ) {
     using namespace fc;
     if (!should_run_pq_timing_tests()) {
-        BOOST_TEST_MESSAGE("ML-KEM-1024 Encaps timing test skipped (set BTS_RUN_PQ_TIMING_TESTS=1 to run)");
+        BOOST_TEST_MESSAGE("PQ_TIMING_SKIP: mlkem_encaps_timing_constant (BTS_RUN_PQ_TIMING_TESTS != 1)");
+        if (require_pq_timing_tests()) {
+            BOOST_FAIL("PQ timing tests required but BTS_RUN_PQ_TIMING_TESTS != 1");
+        }
         return;
     }
     auto kp1 = mlkem1024_keypair();
@@ -121,7 +135,10 @@ BOOST_AUTO_TEST_CASE( mlkem_encaps_timing_constant ) {
 BOOST_AUTO_TEST_CASE( mlkem_decaps_timing_constant ) {
     using namespace fc;
     if (!should_run_pq_timing_tests()) {
-        BOOST_TEST_MESSAGE("ML-KEM-1024 Decaps timing test skipped (set BTS_RUN_PQ_TIMING_TESTS=1 to run)");
+        BOOST_TEST_MESSAGE("PQ_TIMING_SKIP: mlkem_decaps_timing_constant (BTS_RUN_PQ_TIMING_TESTS != 1)");
+        if (require_pq_timing_tests()) {
+            BOOST_FAIL("PQ timing tests required but BTS_RUN_PQ_TIMING_TESTS != 1");
+        }
         return;
     }
     auto kp1 = mlkem1024_keypair();
@@ -141,7 +158,10 @@ BOOST_AUTO_TEST_CASE( mlkem_decaps_timing_constant ) {
 BOOST_AUTO_TEST_CASE( hybrid_combiner_timing_constant ) {
     using namespace fc;
     if (!should_run_pq_timing_tests()) {
-        BOOST_TEST_MESSAGE("Hybrid Combiner timing test skipped (set BTS_RUN_PQ_TIMING_TESTS=1 to run)");
+        BOOST_TEST_MESSAGE("PQ_TIMING_SKIP: hybrid_combiner_timing_constant (BTS_RUN_PQ_TIMING_TESTS != 1)");
+        if (require_pq_timing_tests()) {
+            BOOST_FAIL("PQ timing tests required but BTS_RUN_PQ_TIMING_TESTS != 1");
+        }
         return;
     }
     std::vector<char> classical1(32, 'a'), classical2(32, 'b');
