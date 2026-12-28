@@ -51,6 +51,13 @@ extern uint64_t pq_verifier_disagreement_count;
 // True when both backends are compiled and available.
 bool dual_verification_available();
 
+// Test-only override for dual_verification_available(). Compiled only when
+// FC_PQ_REQUIRE_DUAL_VERIFIER is set; null unless a unit test assigns it.
+// Production never assigns it, so the gate still fails closed.
+#if defined(FC_PQ_REQUIRE_DUAL_VERIFIER)
+extern bool ( *pq_dual_verification_available_test_hook )();
+#endif
+
 // Verify an ML-DSA-87 signature using two independent backends.
 // Returns verify_result with primary/secondary outcomes and agreement flag.
 verify_result pq_dual_verify(

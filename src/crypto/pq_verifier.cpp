@@ -114,6 +114,13 @@ bool ( *pq_secondary_verify_test_hook )(
    const mldsa87_public_key&,
    const std::vector<char>&,
    const std::vector<char>& ) = nullptr;
+
+// Test-only fault injection hook for dual_verification_available(). Lets unit
+// tests run block production when no independent second backend (liboqs/AWS-LC)
+// is installed at runtime. Production never assigns it, so the gate still fails
+// closed: dual_verification_available() falls through to the real backend
+// check and returns false when no second backend is available.
+bool ( *pq_dual_verification_available_test_hook )() = nullptr;
 #endif
 
 //------------------------------------------------------------------------------
@@ -122,6 +129,15 @@ bool ( *pq_secondary_verify_test_hook )(
 
 bool dual_verification_available()
 {
+   // Test-only override: lets unit tests exercise block production when no
+   // independent second backend is installed at runtime. Production never sets
+   // this hook, so the gate falls through to the real backend check and fails
+   // closed when no second backend is available.
+#if defined(FC_PQ_REQUIRE_DUAL_VERIFIER)
+   if ( pq_dual_verification_available_test_hook )
+      return pq_dual_verification_available_test_hook();
+#endif
+
    // Dual verification requires both primary (OpenSSL) and secondary (liboqs or AWSLC) backends.
 #if defined(FC_PQ_BACKEND_OPENSSL) && (defined(FC_PQ_BACKEND_LIBOQS) || defined(FC_PQ_BACKEND_AWSLC) || defined(FC_PQ_REQUIRE_DUAL_VERIFIER))
    // Check if OpenSSL actually has ML-DSA-87 compiled in at runtime.
