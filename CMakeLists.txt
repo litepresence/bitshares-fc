@@ -191,6 +191,7 @@ set( fc_sources
      src/crypto/pq_types.cpp
      src/crypto/pq_verifier.cpp
      src/crypto/pq_key_hash.cpp
+      src/crypto/bech32m.cpp
      src/io/pq_format.cpp
      src/network/tcp_socket.cpp
      src/network/udp_socket.cpp
