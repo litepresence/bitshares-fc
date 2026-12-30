@@ -55,6 +55,18 @@ BOOST_AUTO_TEST_CASE( eleven_char_password_is_rejected_by_twelve_char_floor )
    BOOST_CHECK( fc::entropy_meets_floor( "Abcdefgh1234", fc::ARGON2ID_LIGHT_TIER_ENTROPY_FLOOR_BITS ) );
 }
 
+BOOST_AUTO_TEST_CASE( repeated_character_password_is_rejected )
+{
+   // R9-012: entropy_meets_floor must reject repeated-character passwords
+   // that pass the character-class heuristic but have low actual entropy.
+   // 13 'a's would pass the old heuristic (1 class * log2(26) * 13 ≈ 61 bits)
+   // but has essentially 0 entropy.
+   BOOST_CHECK( !fc::entropy_meets_floor( "aaaaaaaaaaaaa", fc::ARGON2ID_LIGHT_TIER_ENTROPY_FLOOR_BITS ) );
+   BOOST_CHECK( !fc::entropy_meets_floor( "1111111111111", fc::ARGON2ID_LIGHT_TIER_ENTROPY_FLOOR_BITS ) );
+   BOOST_CHECK( !fc::entropy_meets_floor( "AAAAAAAAAAAAA", fc::ARGON2ID_LIGHT_TIER_ENTROPY_FLOOR_BITS ) );
+   BOOST_CHECK( !fc::entropy_meets_floor( "!!!!!!!!!!!!!", fc::ARGON2ID_LIGHT_TIER_ENTROPY_FLOOR_BITS ) );
+}
+
 namespace {
 
 std::vector<char> from_hex( const std::string& hex )
