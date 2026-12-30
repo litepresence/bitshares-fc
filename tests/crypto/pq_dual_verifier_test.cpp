@@ -237,8 +237,9 @@ BOOST_AUTO_TEST_CASE( pq_single_verify_works )
    BOOST_CHECK( !pq_single_verify( pk, wrong_msg, sig ) );
 }
 
-BOOST_AUTO_TEST_CASE( from_seed_works_on_all_backends )
+BOOST_AUTO_TEST_CASE( from_seed_works_on_openssl_backend )
 {
+#if defined(FC_PQ_BACKEND_OPENSSL)
    std::array<unsigned char, 32> seed = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
                                           0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
                                           0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
@@ -250,6 +251,13 @@ BOOST_AUTO_TEST_CASE( from_seed_works_on_all_backends )
    std::vector<char> msg = { 's', 'e', 'e', 'd', ' ', 't', 'e', 's', 't' };
    auto sig = sk.sign( msg );
    BOOST_CHECK( mldsa87_verify( pk, msg, sig ) );
+#else
+   // F7 policy: seed-based keygen is explicitly unsupported on non-OpenSSL
+   // backends (mldsa87_private_key::from_seed throws). No runtime assertion
+   // here; compile-only coverage of the F7 throw guard lives in the backend
+   // source files themselves.
+   BOOST_TEST_MESSAGE( "from_seed: explicit-unsupported on this backend (F7), skipping" );
+#endif
 }
 
 BOOST_AUTO_TEST_CASE( copy_move_assignment_preserves_signing )
