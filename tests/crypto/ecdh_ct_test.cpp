@@ -11,7 +11,9 @@
 #include <fc/crypto/hex.hpp>
 
 #include "ecdh_ct_vectors.hpp"
+#include "dudect_harness.hpp"
 
+#include <array>
 #include <cstring>
 #include <iostream>
 #include <vector>
@@ -20,23 +22,6 @@
 #include <numeric>
 
 using namespace fc::ecc::test;
-
-// PQ timing tests are nightly-only per side-channel-timing-audit Rule 5.
-// They measure OpenSSL 3.5 provider constant-time behavior, not fc wrapper
-// logic. Set BTS_RUN_PQ_TIMING_TESTS=1 to run them (nightly CI only).
-static bool should_run_pq_timing_tests()
-{
-   const char* env = std::getenv("BTS_RUN_PQ_TIMING_TESTS");
-   return env && std::string(env) == "1";
-}
-
-// CI can set BTS_RUN_PQ_TIMING_TESTS=require to fail-loud when timing tests
-// are mandatory but cannot run, instead of silently skipping them.
-static bool require_pq_timing_tests()
-{
-   const char* env = std::getenv("BTS_RUN_PQ_TIMING_TESTS");
-   return env && std::string(env) == "require";
-}
 
 // Regenerate a private key from a hex-encoded sha256 secret
 static fc::ecc::private_key priv_from_hex( const char* hex_str )
@@ -104,95 +89,46 @@ BOOST_AUTO_TEST_CASE( ecdh_ct_symmetric_for_random_pairs )
 
 BOOST_AUTO_TEST_CASE( ecdh_timing_constant )
 {
-   // PQ timing tests are nightly-only per side-channel-timing-audit Rule 5.
-   // They measure OpenSSL 3.5 provider constant-time behavior, not fc wrapper
-   // logic. Set BTS_RUN_PQ_TIMING_TESTS=1 to run them (nightly CI only).
-   if (!should_run_pq_timing_tests()) {
-      BOOST_TEST_MESSAGE("PQ_TIMING_SKIP: ecdh_timing_constant (BTS_RUN_PQ_TIMING_TESTS != 1)");
-      if (require_pq_timing_tests()) {
-         BOOST_FAIL("PQ timing tests required but BTS_RUN_PQ_TIMING_TESTS != 1");
-      }
+   // Fixed-vs-random dudect test for constant-time ECDH.
+   // Class A uses one fixed secret scalar with a fixed peer public key.
+   // Class B uses independently random secret scalars with the same peer key.
+   if ( dudect_pq::timing_skip( "ecdh_timing_constant" ) )
       return;
-   }
-
-   // dudect-style timing test for constant-time ECDH.
-   // Runs 10^6 iterations to detect timing differences between different secret keys.
-   // Uses Welch's t-test to detect timing differences.
-   // Requires ~30 seconds to complete.
 
    using namespace fc::ecc;
-   using namespace std::chrono;
+   constexpr size_t POOL = 32;
+   const auto fixed_peer = fc::ecc::private_key::regenerate( fc::sha256::hash( "ecdh_peer_seed" ) );
+   const auto peer_pub = fixed_peer.get_public_key();
+   const auto fixed_sk = fc::ecc::private_key::regenerate( fc::sha256::hash( "ecdh_fixed_seed" ) );
 
-   const int iterations = 1000000;
-   std::vector<double> times_a(iterations);
-   std::vector<double> times_b(iterations);
+   // Equal-footprint fixed and random key pools so prepare() touches the
+   // same number of cache lines in both dudect classes.
+   std::vector<fc::ecc::private_key> fixed_keys;
+   fixed_keys.reserve( POOL );
+   for ( size_t i = 0; i < POOL; ++i )
+      fixed_keys.push_back( fixed_sk );
+   std::vector<fc::ecc::private_key> random_keys;
+   random_keys.reserve( POOL );
+   for ( size_t i = 0; i < POOL; ++i )
+      random_keys.push_back( fc::ecc::private_key::generate() );
+   std::array<const std::vector<fc::ecc::private_key>*, 2> pools{
+       &fixed_keys, &random_keys };
 
-   // Generate two different fixed key pairs
-   auto sk_a = fc::ecc::private_key::regenerate(fc::sha256::hash("key_a_seed"));
-   auto sk_b = fc::ecc::private_key::regenerate(fc::sha256::hash("key_b_seed"));
-   auto pk_a = sk_a.get_public_key();
-   auto pk_b = sk_b.get_public_key();
-
-   // Warmup
-   for (int i = 0; i < 1000; ++i) {
-      sk_a.get_shared_secret(pk_b);
-      sk_b.get_shared_secret(pk_a);
-   }
-
-   // Time key A with B's public key
-   for (int i = 0; i < iterations; ++i) {
-      auto start = high_resolution_clock::now();
-      sk_a.get_shared_secret(pk_b);
-      auto end = high_resolution_clock::now();
-      times_a[i] = duration_cast<nanoseconds>(end - start).count();
-   }
-
-   // Time key B with A's public key
-   for (int i = 0; i < iterations; ++i) {
-      auto start = high_resolution_clock::now();
-      sk_b.get_shared_secret(pk_a);
-      auto end = high_resolution_clock::now();
-      times_b[i] = duration_cast<nanoseconds>(end - start).count();
-   }
-
-   // Compute Welch's t-test
-   double mean_a = 0, mean_b = 0;
-   for (double t : times_a) mean_a += t;
-   for (double t : times_b) mean_b += t;
-   mean_a /= iterations;
-   mean_b /= iterations;
-
-   double var_a = 0, var_b = 0;
-   for (double t : times_a) var_a += (t - mean_a) * (t - mean_a);
-   for (double t : times_b) var_b += (t - mean_b) * (t - mean_b);
-   var_a /= (iterations - 1);
-   var_b /= (iterations - 1);
-
-   double t_stat = (mean_a - mean_b) / sqrt(var_a/iterations + var_b/iterations);
-
-   // Degrees of freedom for Welch's t-test
-   double df = (var_a/iterations + var_b/iterations) * (var_a/iterations + var_b/iterations) /
-               ((var_a*var_a)/(iterations*iterations*(iterations-1)) + (var_b*var_b)/(iterations*iterations*(iterations-1)));
-
-   // Two-tailed p-value (approximate using normal distribution for large df)
-   double p_value = 2.0 * (1.0 - 0.5 * (1.0 + erf(fabs(t_stat) / sqrt(2.0))));
-
-   // Log results
-   std::cout << "ECDH Timing Test Results:" << std::endl;
-   std::cout << "  Iterations: " << iterations << std::endl;
-   std::cout << "  Mean A: " << mean_a << " ns" << std::endl;
-   std::cout << "  Mean B: " << mean_b << " ns" << std::endl;
-   std::cout << "  Var A: " << var_a << std::endl;
-   std::cout << "  Var B: " << var_b << std::endl;
-   std::cout << "  t-stat: " << t_stat << std::endl;
-   std::cout << "  df: " << df << std::endl;
-   std::cout << "  p-value: " << p_value << std::endl;
-
-   // Accept if p > 0.01 (no statistically significant timing difference at 1% level)
-   // This is a strong requirement for constant-time code
-   BOOST_CHECK_MESSAGE(p_value > 0.01,
-      "ECDH timing test FAILED: p-value = " << p_value <<
-      " (statistically significant timing difference detected)" <<
-      " Mean A: " << mean_a << " ns, Mean B: " << mean_b << " ns" <<
-      " t-stat: " << t_stat << ", p-value: " << p_value);
+   uint64_t rng = 0xABCDEF0123456789ULL;
+   fc::ecc::private_key scratch = fixed_sk;
+   const size_t samples = dudect_pq::timing_samples( 20000 );
+   const dudect_pq::timing_result result = dudect_pq::measure_prepared(
+       "secp256k1 ECDH", samples,
+       [&]( bool fixed ) -> fc::ecc::private_key* {
+          const size_t idx =
+              static_cast<size_t>( dudect_pq::splitmix64( rng ) % POOL );
+          const auto& src = ( *pools[static_cast<size_t>( !fixed )] )[idx];
+          scratch = src;
+          return &scratch;
+       },
+       [&]( fc::ecc::private_key* sk, bool ) -> unsigned char {
+          const fc::sha512 secret = sk->get_shared_secret( peer_pub );
+          return static_cast<unsigned char>( secret.data()[0] );
+       } );
+   dudect_pq::check_constant_time( result );
 }

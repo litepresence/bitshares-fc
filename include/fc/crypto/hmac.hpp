@@ -54,9 +54,9 @@ namespace fc {
             typename H::encoder encoder;
     };
 
-    typedef hmac<fc::sha224> hmac_sha224;
-    typedef hmac<fc::sha256> hmac_sha256;
-    typedef hmac<fc::sha512> hmac_sha512;
+    typedef hmac<::fc::sha224> hmac_sha224;
+    typedef hmac<::fc::sha256> hmac_sha256;
+    typedef hmac<::fc::sha512> hmac_sha512;
 }
 
 #endif	/* HMAC_HPP */

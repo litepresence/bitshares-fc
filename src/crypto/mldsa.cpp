@@ -8,11 +8,13 @@
 #include <openssl/core_names.h>
 #include <openssl/params.h>
 #include <openssl/provider.h>
+#include "aws_lc_provider.hpp"
 #include <openssl/sha.h>
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
 #include <memory>
+#include <new>
 
 namespace fc {
 
@@ -242,11 +244,7 @@ inline bool openssl_mldsa87_verify( const std::vector<char>& pk,
 // AWS-LC native ML-DSA-87 via EVP_PKEY (API-compatible with OpenSSL).
 inline bool aws_lc_mldsa87_available()
 {
-    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name( nullptr, "ML-DSA-87", nullptr );
-    if ( !ctx )
-       return false;
-    EVP_PKEY_CTX_free( ctx );
-    return true;
+    return aws_lc_algorithm_available( "ML-DSA-87" );
 }
 
 inline void aws_lc_mldsa87_export_private( EVP_PKEY* pkey, std::vector<char>& out )
@@ -277,7 +275,8 @@ inline std::vector<char> aws_lc_mldsa87_keypair_impl( const unsigned char* seed,
                                                       std::vector<char>&   sk_out )
 {
     std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
-       EVP_PKEY_CTX_new_from_name( nullptr, "ML-DSA-87", nullptr ), EVP_PKEY_CTX_free );
+       EVP_PKEY_CTX_new_from_name( aws_lc_libctx(), "ML-DSA-87", aws_lc_propq() ),
+       EVP_PKEY_CTX_free );
     if ( !ctx )
        FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_keypair: cannot create ML-DSA-87 context" );
     if ( EVP_PKEY_keygen_init( ctx.get() ) != 1 )
@@ -321,8 +320,8 @@ inline std::vector<char> aws_lc_mldsa87_sign( const std::vector<char>& sk,
                                               const std::vector<char>& entropy )
 {
     (void)entropy;
-    EVP_PKEY* pkey = EVP_PKEY_new_raw_private_key( EVP_PKEY_ML_DSA_87, nullptr,
-                                                    reinterpret_cast<const unsigned char*>( sk.data() ), sk.size() );
+    EVP_PKEY* pkey = EVP_PKEY_new_raw_private_key_ex( aws_lc_libctx(), "ML-DSA-87", aws_lc_propq(),
+                                                       reinterpret_cast<const unsigned char*>( sk.data() ), sk.size() );
     if ( !pkey )
        FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_sign: cannot load private key" );
     EVP_MD_CTX* dctx = EVP_MD_CTX_new();
@@ -331,7 +330,7 @@ inline std::vector<char> aws_lc_mldsa87_sign( const std::vector<char>& sk,
        EVP_PKEY_free( pkey );
        FC_THROW_EXCEPTION( fc::exception, "aws_lc_mldsa87_sign: cannot create digest context" );
     }
-    if ( EVP_DigestSignInit( dctx, nullptr, nullptr, nullptr, pkey ) != 1 )
+    if ( EVP_DigestSignInit_ex( dctx, nullptr, nullptr, aws_lc_libctx(), aws_lc_propq(), pkey, nullptr ) != 1 )
     {
        EVP_MD_CTX_free( dctx );
        EVP_PKEY_free( pkey );
@@ -363,15 +362,14 @@ bool aws_lc_mldsa87_verify( const std::vector<char>& pk,
                             const std::vector<char>& msg,
                             const std::vector<char>& sig )
 {
-    // Load AWS-LC provider for independence from OpenSSL's default provider.
-    // If AWS-LC is not installed, OSSL_PROVIDER_load returns null and we
-    // degrade gracefully by returning false.
-    static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
-    if ( !awsllc )
+    // Fail closed unless the AWS-LC provider is reachable in its own dedicated
+    // library context. Never fall back to OpenSSL's default provider: that is
+    // the primary backend, not an independent second implementation.
+    if ( !aws_lc_provider_available() )
        return false;
 
-    EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key( EVP_PKEY_ML_DSA_87, nullptr,
-                                                  reinterpret_cast<const unsigned char*>( pk.data() ), pk.size() );
+    EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key_ex( aws_lc_libctx(), "ML-DSA-87", aws_lc_propq(),
+                                                     reinterpret_cast<const unsigned char*>( pk.data() ), pk.size() );
     if ( !pkey )
        return false;
     EVP_MD_CTX* dctx = EVP_MD_CTX_new();
@@ -380,7 +378,7 @@ bool aws_lc_mldsa87_verify( const std::vector<char>& pk,
        EVP_PKEY_free( pkey );
        return false;
     }
-    if ( EVP_DigestVerifyInit( dctx, nullptr, nullptr, nullptr, pkey ) != 1 )
+    if ( EVP_DigestVerifyInit_ex( dctx, nullptr, nullptr, aws_lc_libctx(), aws_lc_propq(), pkey, nullptr ) != 1 )
     {
        EVP_MD_CTX_free( dctx );
        EVP_PKEY_free( pkey );
@@ -403,14 +401,19 @@ extern "C" {
 
 inline bool liboqs_mldsa87_available()
 {
-   return OQS_SIG_ml_dsa_87_ipd_new() != nullptr;
+   // OQS_SIG_ml_dsa_87_new() returns nullptr unless the algorithm is enabled.
+   OQS_SIG* sig = OQS_SIG_ml_dsa_87_new();
+   if ( sig == nullptr )
+      return false;
+   OQS_SIG_free( sig );
+   return true;
 }
 
 inline std::vector<char> liboqs_mldsa87_keypair_pk( std::vector<char>& sk_out )
 {
-   sk_out.resize( OQS_SIG_ml_dsa_87_ipd_length_secret_key );
-   std::vector<char> pk( OQS_SIG_ml_dsa_87_ipd_length_public_key );
-   OQS_STATUS rc = OQS_SIG_ml_dsa_87_ipd_keypair(
+   sk_out.resize( OQS_SIG_ml_dsa_87_length_secret_key );
+   std::vector<char> pk( OQS_SIG_ml_dsa_87_length_public_key );
+   OQS_STATUS rc = OQS_SIG_ml_dsa_87_keypair(
        reinterpret_cast<uint8_t*>( pk.data() ),
        reinterpret_cast<uint8_t*>( sk_out.data() ) );
    if ( rc != OQS_SUCCESS )
@@ -423,9 +426,9 @@ inline std::vector<char> liboqs_mldsa87_sign( const std::vector<char>& sk,
                                                const std::vector<char>& entropy )
 {
    (void)entropy; // liboqs uses internal entropy for ML-DSA-87
-   std::vector<char> sig( OQS_SIG_ml_dsa_87_ipd_length_signature );
+   std::vector<char> sig( OQS_SIG_ml_dsa_87_length_signature );
    size_t sig_len = 0;
-   OQS_STATUS rc = OQS_SIG_ml_dsa_87_ipd_sign(
+   OQS_STATUS rc = OQS_SIG_ml_dsa_87_sign(
        reinterpret_cast<uint8_t*>( sig.data() ), &sig_len,
        reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
        reinterpret_cast<const uint8_t*>( sk.data() ) );
@@ -439,7 +442,7 @@ inline bool liboqs_mldsa87_verify( const std::vector<char>& pk,
                                     const std::vector<char>& msg,
                                     const std::vector<char>& sig )
 {
-   OQS_STATUS rc = OQS_SIG_ml_dsa_87_ipd_verify(
+   OQS_STATUS rc = OQS_SIG_ml_dsa_87_verify(
        reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
        reinterpret_cast<const uint8_t*>( sig.data() ), sig.size(),
        reinterpret_cast<const uint8_t*>( pk.data() ) );
@@ -532,8 +535,10 @@ mldsa87_private_key& mldsa87_private_key::operator=( mldsa87_private_key&& other
       _data = std::move( other._data );
       _pk_data = std::move( other._pk_data );
 #if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
-      _pkey_cache = std::move( other._pkey_cache );
-      // _pkey_init_flag is not assignable; leave as-is
+      // Force the cached key to be rebuilt from the newly assigned key bytes.
+      _pkey_cache.reset();
+      _pkey_init_flag.~once_flag();
+      new ( &_pkey_init_flag ) std::once_flag();
 #endif
    }
    return *this;
@@ -547,6 +552,8 @@ mldsa87_private_key& mldsa87_private_key::operator=( const mldsa87_private_key& 
       _pk_data = other._pk_data;
 #if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
       _pkey_cache.reset();
+      _pkey_init_flag.~once_flag();
+      new ( &_pkey_init_flag ) std::once_flag();
 #endif
    }
    return *this;

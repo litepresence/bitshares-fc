@@ -53,13 +53,14 @@ BOOST_AUTO_TEST_CASE( both_backends_agree_on_kat )
       else
       {
          // A secondary that rejects a valid signature is a broken backend.
-         // The pinned liboqs 0.11.0 exposes its pre-standard ML-DSA-ipd
-         // implementation under the ML-DSA-87 name (no FIPS 204 context
-         // prefix), so this branch is the expected one today. The framework
-         // must surface it as a counted disagreement, never silently accept.
-         BOOST_TEST_MESSAGE( "secondary backend rejected a valid FIPS 204 signature "
-                             "(pinned liboqs 0.11.0 implements draft ML-DSA)" );
+         // With liboqs >= 0.12 (FIPS 204 final) and FC_PQ_REQUIRE_DUAL_VERIFIER
+         // this branch must not be taken; without dual-required it is only
+         // telemetry and must be counted, never silently accepted.
+         BOOST_TEST_MESSAGE( "secondary backend rejected a valid FIPS 204 signature" );
          BOOST_CHECK( !valid.agree() );
+#if defined(FC_PQ_REQUIRE_DUAL_VERIFIER) && defined(FC_PQ_BACKEND_LIBOQS)
+         BOOST_FAIL( "legacy liboqs backend rejected a valid FIPS 204 signature" );
+#endif
          BOOST_CHECK( !valid.verified() );
          BOOST_CHECK_EQUAL( pq_verifier_disagreement_count, disagreements_before + 1 );
       }
@@ -236,8 +237,9 @@ BOOST_AUTO_TEST_CASE( pq_single_verify_works )
    BOOST_CHECK( !pq_single_verify( pk, wrong_msg, sig ) );
 }
 
-BOOST_AUTO_TEST_CASE( from_seed_works_on_all_backends )
+BOOST_AUTO_TEST_CASE( from_seed_works_on_openssl_backend )
 {
+#if defined(FC_PQ_BACKEND_OPENSSL)
    std::array<unsigned char, 32> seed = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
                                           0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
                                           0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
@@ -249,6 +251,13 @@ BOOST_AUTO_TEST_CASE( from_seed_works_on_all_backends )
    std::vector<char> msg = { 's', 'e', 'e', 'd', ' ', 't', 'e', 's', 't' };
    auto sig = sk.sign( msg );
    BOOST_CHECK( mldsa87_verify( pk, msg, sig ) );
+#else
+   // F7 policy: seed-based keygen is explicitly unsupported on non-OpenSSL
+   // backends (mldsa87_private_key::from_seed throws). No runtime assertion
+   // here; compile-only coverage of the F7 throw guard lives in the backend
+   // source files themselves.
+   BOOST_TEST_MESSAGE( "from_seed: explicit-unsupported on this backend (F7), skipping" );
+#endif
 }
 
 BOOST_AUTO_TEST_CASE( copy_move_assignment_preserves_signing )
@@ -271,6 +280,38 @@ BOOST_AUTO_TEST_CASE( copy_move_assignment_preserves_signing )
    std::vector<char> msg = { 'm', 'o', 'v', 'e', ' ', 't', 'e', 's', 't' };
    auto sig = sk3.sign( msg );
    BOOST_CHECK( mldsa87_verify( pk3, msg, sig ) );
+
+   // Reassign into an already-used key: the cached EVP_PKEY and once_flag
+   // must be rebuilt for the new key material, not left stale.
+   auto sk4 = mldsa87_private_key::generate();
+   (void)sk4.sign( msg ); // initialize cache on sk4
+   sk4 = sk1;
+   BOOST_CHECK( sk4.public_key() == pk1 );
+   auto sig4 = sk4.sign( msg );
+   BOOST_CHECK( mldsa87_verify( pk1, msg, sig4 ) );
+   auto other = mldsa87_private_key::generate();
+   BOOST_CHECK( !mldsa87_verify( other.public_key(), msg, sig4 ) );
+
+   // Same for ML-KEM keys: reuse caches after assignment without throwing or
+   // using the previous key.
+   auto k1 = mlkem1024_keypair();
+   auto k2 = mlkem1024_keypair();
+   auto enc1 = mlkem1024_encaps( k1.first );
+   auto used_ek = k2.first;
+   (void)mlkem1024_encaps( used_ek );
+   used_ek = k1.first;
+   auto enc_after = mlkem1024_encaps( used_ek );
+   auto ss_after = mlkem1024_decaps( k1.second, enc_after.ciphertext );
+   BOOST_CHECK_EQUAL_COLLECTIONS( ss_after.begin(), ss_after.end(),
+                                  enc_after.shared_secret.begin(),
+                                  enc_after.shared_secret.end() );
+
+   auto used_dk = k2.second;
+   (void)mlkem1024_decaps( used_dk, enc1.ciphertext ); // initialize cache
+   used_dk = k1.second;
+   auto ss1 = mlkem1024_decaps( k1.second, enc1.ciphertext );
+   auto ss2 = mlkem1024_decaps( used_dk, enc1.ciphertext );
+   BOOST_CHECK_EQUAL_COLLECTIONS( ss2.begin(), ss2.end(), ss1.begin(), ss1.end() );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

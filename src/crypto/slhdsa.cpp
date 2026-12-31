@@ -4,6 +4,7 @@
 #include <fc/string.hpp>
 #include <openssl/evp.h>
 #include <openssl/provider.h>
+#include "aws_lc_provider.hpp"
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
@@ -104,10 +105,6 @@ inline bool              aws_lc_slhdsa_verify( slhdsa_variant v,
 
 inline bool aws_lc_slhdsa_available( slhdsa_variant v )
 {
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
-   if ( !awsllc )
-      return false;
-
    const char* alg = nullptr;
    switch ( v )
    {
@@ -115,12 +112,7 @@ inline bool aws_lc_slhdsa_available( slhdsa_variant v )
    case slhdsa_variant::slhdsa_256s: alg = "SLH-DSA-SHA2-256s"; break;
    default: return false;
    }
-
-   EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name( nullptr, alg, nullptr );
-   if ( !ctx )
-      return false;
-   EVP_PKEY_CTX_free( ctx );
-   return true;
+   return aws_lc_algorithm_available( alg );
 }
 
 inline std::vector<char> aws_lc_slhdsa_sign( slhdsa_variant v,
@@ -129,26 +121,24 @@ inline std::vector<char> aws_lc_slhdsa_sign( slhdsa_variant v,
                                               size_t& context_slot )
 {
    (void)context_slot; // AWS-LC SLH-DSA does not use context slot
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
-   if ( !awsllc )
+   if ( !aws_lc_provider_available() )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: AWS-LC provider not available" );
 
    const char* alg = nullptr;
-   int type = 0;
    switch ( v )
    {
-   case slhdsa_variant::slhdsa_128s: alg = "SLH-DSA-SHA2-128s"; type = EVP_PKEY_SLH_DSA_SHA2_128S; break;
-   case slhdsa_variant::slhdsa_256s: alg = "SLH-DSA-SHA2-256s"; type = EVP_PKEY_SLH_DSA_SHA2_256S; break;
+   case slhdsa_variant::slhdsa_128s: alg = "SLH-DSA-SHA2-128s"; break;
+   case slhdsa_variant::slhdsa_256s: alg = "SLH-DSA-SHA2-256s"; break;
    default: FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: unsupported variant" );
    }
 
    std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
-      EVP_PKEY_CTX_new_from_name( nullptr, alg, nullptr ), EVP_PKEY_CTX_free );
+      EVP_PKEY_CTX_new_from_name( aws_lc_libctx(), alg, aws_lc_propq() ), EVP_PKEY_CTX_free );
    if ( !ctx )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: cannot create context" );
 
    std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey(
-      EVP_PKEY_new_raw_private_key_ex( nullptr, nullptr, type,
+      EVP_PKEY_new_raw_private_key_ex( aws_lc_libctx(), alg, aws_lc_propq(),
                                        reinterpret_cast<const unsigned char*>( sk.data() ), sk.size() ),
       EVP_PKEY_free );
    if ( !pkey )
@@ -158,7 +148,7 @@ inline std::vector<char> aws_lc_slhdsa_sign( slhdsa_variant v,
    if ( !dctx )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: cannot create digest context" );
 
-   if ( EVP_DigestSignInit( dctx, nullptr, nullptr, nullptr, pkey.get() ) != 1 )
+   if ( EVP_DigestSignInit_ex( dctx, nullptr, nullptr, aws_lc_libctx(), aws_lc_propq(), pkey.get(), nullptr ) != 1 )
    {
       EVP_MD_CTX_free( dctx );
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_slhdsa_sign: DigestSignInit failed" );
@@ -188,19 +178,18 @@ inline bool aws_lc_slhdsa_verify( slhdsa_variant v,
                                    const std::vector<char>& msg,
                                    const std::vector<char>& sig )
 {
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
-   if ( !awsllc )
+   if ( !aws_lc_provider_available() )
       return false;
 
-   int type = 0;
+   const char* alg = nullptr;
    switch ( v )
    {
-   case slhdsa_variant::slhdsa_128s: type = EVP_PKEY_SLH_DSA_SHA2_128S; break;
-   case slhdsa_variant::slhdsa_256s: type = EVP_PKEY_SLH_DSA_SHA2_256S; break;
+   case slhdsa_variant::slhdsa_128s: alg = "SLH-DSA-SHA2-128s"; break;
+   case slhdsa_variant::slhdsa_256s: alg = "SLH-DSA-SHA2-256s"; break;
    default: return false;
    }
 
-   EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key_ex( nullptr, nullptr, type,
+   EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key_ex( aws_lc_libctx(), alg, aws_lc_propq(),
                                                     reinterpret_cast<const unsigned char*>( pk.data() ), pk.size() );
    if ( !pkey )
       return false;
@@ -210,7 +199,7 @@ inline bool aws_lc_slhdsa_verify( slhdsa_variant v,
       EVP_PKEY_free( pkey );
       return false;
    }
-   if ( EVP_DigestVerifyInit( dctx, nullptr, nullptr, nullptr, pkey ) != 1 )
+   if ( EVP_DigestVerifyInit_ex( dctx, nullptr, nullptr, aws_lc_libctx(), aws_lc_propq(), pkey, nullptr ) != 1 )
    {
       EVP_MD_CTX_free( dctx );
       EVP_PKEY_free( pkey );
@@ -225,19 +214,23 @@ inline bool aws_lc_slhdsa_verify( slhdsa_variant v,
 #endif
 
 #if defined(FC_PQ_BACKEND_LIBOQS)
-// liboqs OQS_SIG_sphincs*.
+// liboqs OQS_SIG_slh_dsa_pure_sha2_*.
 // Must wrap in extern "C" to prevent C++ name mangling inside fc::detail namespace
 extern "C" {
-#include <oqs/sig_sphincs.h>
+#include <oqs/sig_slh_dsa.h>
 }
 
 inline bool liboqs_slhdsa_available( slhdsa_variant v )
 {
+   OQS_SIG* sig = nullptr;
    if ( v == slhdsa_variant::slhdsa_128s )
-      return OQS_SIG_sphincs_sha2_128s_simple_new() != nullptr;
+      sig = OQS_SIG_slh_dsa_pure_sha2_128s_new();
    else if ( v == slhdsa_variant::slhdsa_256s )
-      return OQS_SIG_sphincs_sha2_256s_simple_new() != nullptr;
-   return false;
+      sig = OQS_SIG_slh_dsa_pure_sha2_256s_new();
+   if ( sig == nullptr )
+      return false;
+   OQS_SIG_free( sig );
+   return true;
 }
 
 inline std::vector<char> liboqs_slhdsa_sign( slhdsa_variant v,
@@ -245,13 +238,13 @@ inline std::vector<char> liboqs_slhdsa_sign( slhdsa_variant v,
                                               const std::vector<char>& msg,
                                               size_t& context_slot )
 {
-   context_slot = 0; // liboqs doesn't use context slot for SPHINCS+
-   
+   context_slot = 0; // reserved; pure SLH-DSA uses empty context
+
    if ( v == slhdsa_variant::slhdsa_128s )
    {
-      std::vector<char> sig( OQS_SIG_sphincs_sha2_128s_simple_length_signature );
+      std::vector<char> sig( OQS_SIG_slh_dsa_pure_sha2_128s_length_signature );
       size_t sig_len = 0;
-      OQS_STATUS rc = OQS_SIG_sphincs_sha2_128s_simple_sign(
+      OQS_STATUS rc = OQS_SIG_slh_dsa_pure_sha2_128s_sign(
           reinterpret_cast<uint8_t*>( sig.data() ), &sig_len,
           reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
           reinterpret_cast<const uint8_t*>( sk.data() ) );
@@ -262,9 +255,9 @@ inline std::vector<char> liboqs_slhdsa_sign( slhdsa_variant v,
    }
    else if ( v == slhdsa_variant::slhdsa_256s )
    {
-      std::vector<char> sig( OQS_SIG_sphincs_sha2_256s_simple_length_signature );
+      std::vector<char> sig( OQS_SIG_slh_dsa_pure_sha2_256s_length_signature );
       size_t sig_len = 0;
-      OQS_STATUS rc = OQS_SIG_sphincs_sha2_256s_simple_sign(
+      OQS_STATUS rc = OQS_SIG_slh_dsa_pure_sha2_256s_sign(
           reinterpret_cast<uint8_t*>( sig.data() ), &sig_len,
           reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
           reinterpret_cast<const uint8_t*>( sk.data() ) );
@@ -284,7 +277,7 @@ inline bool liboqs_slhdsa_verify( slhdsa_variant v,
 {
    if ( v == slhdsa_variant::slhdsa_128s )
    {
-      OQS_STATUS rc = OQS_SIG_sphincs_sha2_128s_simple_verify(
+      OQS_STATUS rc = OQS_SIG_slh_dsa_pure_sha2_128s_verify(
           reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
           reinterpret_cast<const uint8_t*>( sig.data() ), sig.size(),
           reinterpret_cast<const uint8_t*>( pk.data() ) );
@@ -292,7 +285,7 @@ inline bool liboqs_slhdsa_verify( slhdsa_variant v,
    }
    else if ( v == slhdsa_variant::slhdsa_256s )
    {
-      OQS_STATUS rc = OQS_SIG_sphincs_sha2_256s_simple_verify(
+      OQS_STATUS rc = OQS_SIG_slh_dsa_pure_sha2_256s_verify(
           reinterpret_cast<const uint8_t*>( msg.data() ), msg.size(),
           reinterpret_cast<const uint8_t*>( sig.data() ), sig.size(),
           reinterpret_cast<const uint8_t*>( pk.data() ) );

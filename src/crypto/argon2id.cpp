@@ -128,6 +128,15 @@ std::vector<char> argon2id_hash( const std::string& password,
                                  const std::string& account,
                                  argon2_tier        tier )
 {
+   // Enforce the tier-appropriate entropy floor at the fc KDF layer so weak
+   // passphrases are rejected before deriving, not only at the wallet layer.
+   const uint32_t floor_bits = ( tier == argon2_tier::high )
+       ? ARGON2ID_HIGH_TIER_ENTROPY_FLOOR_BITS
+       : ARGON2ID_LIGHT_TIER_ENTROPY_FLOOR_BITS;
+   if ( !entropy_meets_floor( password, floor_bits ) )
+      FC_THROW_EXCEPTION( fc::exception,
+                          "argon2id_hash: password does not meet entropy floor for tier" );
+
    const char* prefix = argon2_salt_prefix( tier );
    std::string salt_str = prefix + account;
 
@@ -151,29 +160,25 @@ bool entropy_meets_floor( const std::string& password, uint32_t bits )
    // For practical purposes, we require:
    //   - At least 12 characters (Spec §7.2 light-tier floor)
    //   - Multiple character classes (lower, upper, digit, symbol)
-   //   - Not all characters identical (repeated-character rejection)
    // This is a heuristic; for production, use zxcvbn or similar.
 
    if ( password.size() < 12 )
       return false;
 
-   // Reject passwords where all characters are identical (repeated character)
-   // This catches the trivial case of "aaaaaaaaaaaaa" etc.
-   if ( password.size() > 1 )
+   // Repetition penalty: a password composed of a single repeated character has
+   // effectively zero entropy regardless of length; reject it outright so the
+   // class-count heuristic cannot overestimate it past the floor.
+   bool all_same = true;
+   for ( size_t i = 1; i < password.size(); ++i )
    {
-      char first = password[0];
-      bool all_same = true;
-      for ( size_t i = 1; i < password.size(); ++i )
+      if ( password[i] != password[0] )
       {
-         if ( password[i] != first )
-         {
-            all_same = false;
-            break;
-         }
+         all_same = false;
+         break;
       }
-      if ( all_same )
-         return false;
    }
+   if ( all_same )
+      return false;
 
    bool has_lower = false, has_upper = false, has_digit = false, has_symbol = false;
    for ( char c : password )

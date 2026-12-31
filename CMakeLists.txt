@@ -190,8 +190,6 @@ set( fc_sources
      vendor/argon2/src/blake2/blake2b.c
      src/crypto/pq_types.cpp
      src/crypto/pq_verifier.cpp
-     src/crypto/pq_key_hash.cpp
-      src/crypto/bech32m.cpp
      src/io/pq_format.cpp
      src/network/tcp_socket.cpp
      src/network/udp_socket.cpp
@@ -307,7 +305,7 @@ if( LOG_LONG_API )
 endif()
 
 OPTION( FC_PQ_IMPL "PQ crypto backend: openssl (default, FIPS-aligned), liboqs, aws-lc" openssl )
-OPTION( FC_PQ_REQUIRE_DUAL_VERIFIER "Require dual verifier for consensus (fail if not available)" OFF )
+OPTION( FC_PQ_REQUIRE_DUAL_VERIFIER "Require dual verifier for consensus (fail if not available)" ON )
 OPTION( FC_PQ_SLHDSA_AGILITY "SLH-DSA as crypto-agility slot only; excluded from default consensus build" OFF )
 MESSAGE( STATUS "FC_PQ_IMPL: ${FC_PQ_IMPL}" )
 MESSAGE( STATUS "FC_PQ_REQUIRE_DUAL_VERIFIER: ${FC_PQ_REQUIRE_DUAL_VERIFIER}" )
@@ -346,10 +344,22 @@ if( FC_PQ_IMPL STREQUAL "openssl" )
   
   # Also find liboqs for dual verification if explicitly requested.
   # OQS_ROOT_DIR can be set via -DOQS_ROOT_DIR=<path> on the cmake command line.
+  # Default to liboqs 0.17.0 (FIPS 204 ML-DSA-87) if available; liboqs 0.11.0
+  # lacks ML-DSA-87 and only has pre-standard Dilithium.
   # Only enable liboqs backend when both FC_PQ_REQUIRE_DUAL_VERIFIER is ON
-  # AND OQS_ROOT_DIR is explicitly set AND liboqs is found.
+  # AND OQS_ROOT_DIR is set (explicitly or via default) AND liboqs is found.
   # This prevents accidental dual-verifier activation from system-installed liboqs
   # which may have incompatible ML-DSA-87 implementation.
+  if( FC_PQ_REQUIRE_DUAL_VERIFIER AND NOT DEFINED OQS_ROOT_DIR )
+    # Check for liboqs 0.17.0 (FIPS 204 ML-DSA-87) in the tooling directory.
+    if( EXISTS "/workspace/tooling/liboqs_install_017/include/oqs/oqsconfig.h" )
+      set( OQS_ROOT_DIR "/workspace/tooling/liboqs_install_017" CACHE PATH "liboqs 0.17.0 install path for dual verification" FORCE )
+      message(STATUS "FC_PQ_REQUIRE_DUAL_VERIFIER=ON: defaulting OQS_ROOT_DIR to liboqs 0.17.0 at ${OQS_ROOT_DIR}")
+    else()
+      message(WARNING "FC_PQ_REQUIRE_DUAL_VERIFIER=ON but no liboqs 0.17.0 found; will attempt AWS-LC backend")
+    endif()
+  endif()
+
   if( FC_PQ_REQUIRE_DUAL_VERIFIER AND DEFINED OQS_ROOT_DIR AND NOT OQS_ROOT_DIR STREQUAL "" )
     find_path( OQS_INCLUDE_DIR oqs/oqsconfig.h PATHS ${OQS_ROOT_DIR}/include )
     find_library( OQS_LIBRARY oqs PATHS ${OQS_ROOT_DIR}/lib )

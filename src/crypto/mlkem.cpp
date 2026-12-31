@@ -7,10 +7,12 @@
 #include <openssl/core_names.h>
 #include <openssl/params.h>
 #include <openssl/provider.h>
+#include "aws_lc_provider.hpp"
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
 #include <memory>
+#include <new>
 #include <mutex>
 #include <utility>
 
@@ -147,7 +149,7 @@ inline std::pair<std::vector<char>, std::array<unsigned char,32>> openssl_mlkem1
       FC_THROW_EXCEPTION( fc::exception, "openssl_mlkem1024_encaps: cannot import encapsulation key" );
 
    std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
-      EVP_PKEY_CTX_new_from_pkey( nullptr, pkey.get(), nullptr ), EVP_PKEY_CTX_free );
+      EVP_PKEY_CTX_new_from_pkey( aws_lc_libctx(), pkey.get(), aws_lc_propq() ), EVP_PKEY_CTX_free );
    if ( !ctx )
       FC_THROW_EXCEPTION( fc::exception, "openssl_mlkem1024_encaps: cannot create context" );
    if ( EVP_PKEY_encapsulate_init( ctx.get(), nullptr ) != 1 )
@@ -208,26 +210,16 @@ inline std::array<unsigned char,32> openssl_mlkem1024_decaps(
 // AWS-LC native ML-KEM-1024.
 inline bool aws_lc_mlkem1024_available()
 {
-   // Load AWS-LC provider for independence from OpenSSL's default provider.
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
-   if ( !awsllc )
-      return false;
-
-   EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name( nullptr, "ML-KEM-1024", nullptr );
-   if ( !ctx )
-      return false;
-   EVP_PKEY_CTX_free( ctx );
-   return true;
+   return aws_lc_algorithm_available( "ML-KEM-1024" );
 }
 
 inline std::pair<std::vector<char>, std::vector<char>> aws_lc_mlkem1024_keypair()
 {
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
-   if ( !awsllc )
+   if ( !aws_lc_provider_available() )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_keypair: AWS-LC provider not available" );
 
    std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
-      EVP_PKEY_CTX_new_from_name( nullptr, "ML-KEM-1024", nullptr ), EVP_PKEY_CTX_free );
+      EVP_PKEY_CTX_new_from_name( aws_lc_libctx(), "ML-KEM-1024", aws_lc_propq() ), EVP_PKEY_CTX_free );
    if ( !ctx )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_keypair: cannot create ML-KEM-1024 context" );
    if ( EVP_PKEY_keygen_init( ctx.get() ) != 1 )
@@ -260,20 +252,19 @@ inline std::pair<std::vector<char>, std::vector<char>> aws_lc_mlkem1024_keypair(
 inline std::pair<std::vector<char>, std::array<unsigned char,32>> aws_lc_mlkem1024_encaps(
    const std::vector<char>& ek )
 {
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
-   if ( !awsllc )
+   if ( !aws_lc_provider_available() )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_encaps: AWS-LC provider not available" );
 
    // Import the recipient's encapsulation key
    std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey(
-      EVP_PKEY_new_raw_public_key_ex( nullptr, "ML-KEM-1024", nullptr,
+      EVP_PKEY_new_raw_public_key_ex( aws_lc_libctx(), "ML-KEM-1024", aws_lc_propq(),
                                       reinterpret_cast<const unsigned char*>( ek.data() ), ek.size() ),
       EVP_PKEY_free );
    if ( !pkey )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_encaps: cannot import encapsulation key" );
 
     std::unique_ptr<EVP_PKEY_CTX, decltype( &EVP_PKEY_CTX_free )> ctx(
-       EVP_PKEY_CTX_new_from_pkey( nullptr, pkey.get(), nullptr ), EVP_PKEY_CTX_free );
+       EVP_PKEY_CTX_new_from_pkey( aws_lc_libctx(), pkey.get(), aws_lc_propq() ), EVP_PKEY_CTX_free );
    if ( !ctx )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_encaps: cannot create context" );
    if ( EVP_PKEY_encapsulate_init( ctx.get(), nullptr ) != 1 )
@@ -300,12 +291,11 @@ inline std::pair<std::vector<char>, std::array<unsigned char,32>> aws_lc_mlkem10
 inline std::array<unsigned char,32> aws_lc_mlkem1024_decaps(
    const std::vector<char>& dk, const std::vector<char>& ct )
 {
-   static const OSSL_PROVIDER* awsllc = OSSL_PROVIDER_load( nullptr, "aws-lc" );
-   if ( !awsllc )
+   if ( !aws_lc_provider_available() )
       FC_THROW_EXCEPTION( fc::exception, "aws_lc_mlkem1024_decaps: AWS-LC provider not available" );
 
    std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey(
-      EVP_PKEY_new_raw_private_key_ex( nullptr, "ML-KEM-1024", nullptr,
+      EVP_PKEY_new_raw_private_key_ex( aws_lc_libctx(), "ML-KEM-1024", aws_lc_propq(),
                                        reinterpret_cast<const unsigned char*>( dk.data() ), dk.size() ),
       EVP_PKEY_free );
    if ( !pkey )
@@ -343,7 +333,11 @@ extern "C" {
 
 inline bool liboqs_mlkem1024_available()
 {
-   return OQS_KEM_ml_kem_1024_new() != nullptr;
+   OQS_KEM* kem = OQS_KEM_ml_kem_1024_new();
+   if ( kem == nullptr )
+      return false;
+   OQS_KEM_free( kem );
+   return true;
 }
 
 inline std::pair<std::vector<char>, std::vector<char>> liboqs_mlkem1024_keypair()
@@ -426,8 +420,12 @@ mlkem_encapsulation_key& mlkem_encapsulation_key::operator=( mlkem_encapsulation
    {
       _data = std::move( other._data );
 #if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
-      _pkey_cache = std::move( other._pkey_cache );
-      _pctx_encaps_cache = std::move( other._pctx_encaps_cache );
+      _pkey_cache.reset();
+      _pctx_encaps_cache.reset();
+      _pkey_init_flag.~once_flag();
+      new ( &_pkey_init_flag ) std::once_flag();
+      _pctx_encaps_init_flag.~once_flag();
+      new ( &_pctx_encaps_init_flag ) std::once_flag();
 #endif
    }
    return *this;
@@ -441,6 +439,10 @@ mlkem_encapsulation_key& mlkem_encapsulation_key::operator=( const mlkem_encapsu
 #if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
       _pkey_cache.reset();
       _pctx_encaps_cache.reset();
+      _pkey_init_flag.~once_flag();
+      new ( &_pkey_init_flag ) std::once_flag();
+      _pctx_encaps_init_flag.~once_flag();
+      new ( &_pctx_encaps_init_flag ) std::once_flag();
 #endif
    }
    return *this;
@@ -585,8 +587,12 @@ mlkem_decapsulation_key& mlkem_decapsulation_key::operator=( mlkem_decapsulation
       _data = std::move( other._data );
       _ek = std::move( other._ek );
 #if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
-      _pkey_cache = std::move( other._pkey_cache );
-      _pctx_decaps_cache = std::move( other._pctx_decaps_cache );
+      _pkey_cache.reset();
+      _pctx_decaps_cache.reset();
+      _pkey_init_flag.~once_flag();
+      new ( &_pkey_init_flag ) std::once_flag();
+      _pctx_decaps_init_flag.~once_flag();
+      new ( &_pctx_decaps_init_flag ) std::once_flag();
 #endif
    }
    return *this;
@@ -601,6 +607,10 @@ mlkem_decapsulation_key& mlkem_decapsulation_key::operator=( const mlkem_decapsu
 #if defined(FC_PQ_BACKEND_OPENSSL) || defined(FC_PQ_BACKEND_AWSLC)
       _pkey_cache.reset();
       _pctx_decaps_cache.reset();
+      _pkey_init_flag.~once_flag();
+      new ( &_pkey_init_flag ) std::once_flag();
+      _pctx_decaps_init_flag.~once_flag();
+      new ( &_pctx_decaps_init_flag ) std::once_flag();
 #endif
    }
    return *this;

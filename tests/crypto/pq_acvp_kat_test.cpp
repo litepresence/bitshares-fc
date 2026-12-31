@@ -9,12 +9,20 @@
 #endif
 
 #include "pq_acvp_vectors.hpp"
+#include "pq_acvp_siggen_vectors.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <stdexcept>
 #include <vector>
+
+#if defined(FC_PQ_BACKEND_OPENSSL)
+#include <openssl/core_names.h>
+#include <openssl/evp.h>
+#include <openssl/params.h>
+#include <memory>
+#endif
 
 namespace {
 
@@ -43,6 +51,130 @@ std::vector<char> from_hex( const char* hex )
    }
    return out;
 }
+
+#if defined(FC_PQ_BACKEND_OPENSSL)
+struct siggen_output
+{
+   std::vector<char> signature;
+   std::vector<char> public_key;
+};
+
+// Drive OpenSSL's ML-DSA-87 provider directly with FIPS 204 ACVP controls:
+// context-string, deterministic=1 (rnd = 0^32), or test-entropy (rnd).
+siggen_output openssl_mldsa87_siggen( const std::vector<char>& sk,
+                                      const std::vector<char>& msg,
+                                      const std::vector<char>& context,
+                                      bool deterministic,
+                                      const std::vector<char>& rnd )
+{
+   std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey(
+       EVP_PKEY_new_raw_private_key_ex(
+           nullptr, "ML-DSA-87", nullptr,
+           reinterpret_cast<const unsigned char*>( sk.data() ), sk.size() ),
+       EVP_PKEY_free );
+   BOOST_REQUIRE_MESSAGE( pkey != nullptr, "cannot import ACVP ML-DSA-87 private key" );
+
+   std::unique_ptr<EVP_MD_CTX, decltype( &EVP_MD_CTX_free )> dctx(
+       EVP_MD_CTX_new(), EVP_MD_CTX_free );
+   BOOST_REQUIRE( dctx != nullptr );
+
+   int det = deterministic ? 1 : 0;
+   OSSL_PARAM params[4];
+   size_t n = 0;
+   if ( !context.empty() )
+      params[n++] = OSSL_PARAM_construct_octet_string(
+          OSSL_SIGNATURE_PARAM_CONTEXT_STRING,
+          const_cast<unsigned char*>(
+              reinterpret_cast<const unsigned char*>( context.data() ) ),
+          context.size() );
+   if ( deterministic )
+      params[n++] = OSSL_PARAM_construct_int(
+          OSSL_SIGNATURE_PARAM_DETERMINISTIC, &det );
+   else
+   {
+      BOOST_REQUIRE_EQUAL( rnd.size(), 32u );
+      params[n++] = OSSL_PARAM_construct_octet_string(
+          OSSL_SIGNATURE_PARAM_TEST_ENTROPY,
+          const_cast<unsigned char*>(
+              reinterpret_cast<const unsigned char*>( rnd.data() ) ),
+          rnd.size() );
+   }
+   params[n] = OSSL_PARAM_construct_end();
+
+   EVP_PKEY_CTX* pctx = nullptr;
+   BOOST_REQUIRE_EQUAL(
+       EVP_DigestSignInit_ex( dctx.get(), &pctx, nullptr, nullptr, nullptr,
+                              pkey.get(), params ),
+       1 );
+
+   size_t sig_len = 0;
+   BOOST_REQUIRE_EQUAL(
+       EVP_DigestSign( dctx.get(), nullptr, &sig_len,
+                       reinterpret_cast<const unsigned char*>( msg.data() ),
+                       msg.size() ),
+       1 );
+   siggen_output out;
+   out.signature.resize( sig_len );
+   BOOST_REQUIRE_EQUAL(
+       EVP_DigestSign( dctx.get(),
+                       reinterpret_cast<unsigned char*>( out.signature.data() ),
+                       &sig_len,
+                       reinterpret_cast<const unsigned char*>( msg.data() ),
+                       msg.size() ),
+       1 );
+   out.signature.resize( sig_len );
+
+   size_t pk_len = 0;
+   BOOST_REQUIRE_EQUAL(
+       EVP_PKEY_get_raw_public_key( pkey.get(), nullptr, &pk_len ), 1 );
+   out.public_key.resize( pk_len );
+   BOOST_REQUIRE_EQUAL(
+       EVP_PKEY_get_raw_public_key(
+           pkey.get(),
+           reinterpret_cast<unsigned char*>( out.public_key.data() ), &pk_len ),
+       1 );
+   out.public_key.resize( pk_len );
+   return out;
+}
+
+bool openssl_mldsa87_verify_context( const std::vector<char>& pk,
+                                     const std::vector<char>& msg,
+                                     const std::vector<char>& sig,
+                                     const std::vector<char>& context )
+{
+   std::unique_ptr<EVP_PKEY, decltype( &EVP_PKEY_free )> pkey(
+       EVP_PKEY_new_raw_public_key_ex(
+           nullptr, "ML-DSA-87", nullptr,
+           reinterpret_cast<const unsigned char*>( pk.data() ), pk.size() ),
+       EVP_PKEY_free );
+   if ( !pkey )
+      return false;
+
+   std::unique_ptr<EVP_MD_CTX, decltype( &EVP_MD_CTX_free )> dctx(
+       EVP_MD_CTX_new(), EVP_MD_CTX_free );
+   if ( !dctx )
+      return false;
+
+   OSSL_PARAM params[2];
+   size_t n = 0;
+   if ( !context.empty() )
+      params[n++] = OSSL_PARAM_construct_octet_string(
+          OSSL_SIGNATURE_PARAM_CONTEXT_STRING,
+          const_cast<unsigned char*>(
+              reinterpret_cast<const unsigned char*>( context.data() ) ),
+          context.size() );
+   params[n] = OSSL_PARAM_construct_end();
+
+   if ( EVP_DigestVerifyInit_ex( dctx.get(), nullptr, nullptr, nullptr, nullptr,
+                                 pkey.get(), params ) != 1 )
+      return false;
+   return EVP_DigestVerify(
+              dctx.get(),
+              reinterpret_cast<const unsigned char*>( sig.data() ), sig.size(),
+              reinterpret_cast<const unsigned char*>( msg.data() ),
+              msg.size() ) == 1;
+}
+#endif // FC_PQ_BACKEND_OPENSSL
 
 } // namespace
 
@@ -96,6 +228,49 @@ BOOST_AUTO_TEST_CASE( acvp_ml_dsa_87_rejects_invalid_signature )
    fc::mldsa87_public_key pk( pk_data );
    BOOST_CHECK( !fc::mldsa87_verify( pk, message, signature ) );
 }
+
+#if defined(FC_PQ_BACKEND_OPENSSL)
+BOOST_AUTO_TEST_CASE( acvp_ml_dsa_87_deterministic_siggen )
+{
+   auto sk = from_hex( fc_acvp::ML_DSA_87_SIGGEN_DET_SK );
+   auto message = from_hex( fc_acvp::ML_DSA_87_SIGGEN_DET_MESSAGE );
+   auto context = from_hex( fc_acvp::ML_DSA_87_SIGGEN_DET_CONTEXT );
+   auto expected = from_hex( fc_acvp::ML_DSA_87_SIGGEN_DET_SIG );
+
+   auto out = openssl_mldsa87_siggen( sk, message, context, true, {} );
+   BOOST_REQUIRE_EQUAL( out.signature.size(), expected.size() );
+   BOOST_CHECK_EQUAL_COLLECTIONS( out.signature.begin(), out.signature.end(),
+                                  expected.begin(), expected.end() );
+   BOOST_CHECK( openssl_mldsa87_verify_context(
+       out.public_key, message, out.signature, context ) );
+
+   std::vector<char> tampered = message;
+   tampered[0] ^= 0x01;
+   BOOST_CHECK( !openssl_mldsa87_verify_context(
+       out.public_key, tampered, out.signature, context ) );
+}
+
+BOOST_AUTO_TEST_CASE( acvp_ml_dsa_87_hedged_siggen )
+{
+   auto sk = from_hex( fc_acvp::ML_DSA_87_SIGGEN_HEDGED_SK );
+   auto message = from_hex( fc_acvp::ML_DSA_87_SIGGEN_HEDGED_MESSAGE );
+   auto context = from_hex( fc_acvp::ML_DSA_87_SIGGEN_HEDGED_CONTEXT );
+   auto rnd = from_hex( fc_acvp::ML_DSA_87_SIGGEN_HEDGED_RND );
+   auto expected = from_hex( fc_acvp::ML_DSA_87_SIGGEN_HEDGED_SIG );
+
+   auto out = openssl_mldsa87_siggen( sk, message, context, false, rnd );
+   BOOST_REQUIRE_EQUAL( out.signature.size(), expected.size() );
+   BOOST_CHECK_EQUAL_COLLECTIONS( out.signature.begin(), out.signature.end(),
+                                  expected.begin(), expected.end() );
+   BOOST_CHECK( openssl_mldsa87_verify_context(
+       out.public_key, message, out.signature, context ) );
+
+   std::vector<char> tampered = message;
+   tampered[0] ^= 0x01;
+   BOOST_CHECK( !openssl_mldsa87_verify_context(
+       out.public_key, tampered, out.signature, context ) );
+}
+#endif // FC_PQ_BACKEND_OPENSSL
 
 // ---------------------------------------------------------------------------
 // ML-KEM-1024 ACVP KATs
