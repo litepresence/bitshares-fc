@@ -190,6 +190,7 @@ set( fc_sources
      vendor/argon2/src/blake2/blake2b.c
      src/crypto/pq_types.cpp
      src/crypto/pq_verifier.cpp
+      src/crypto/bech32m.cpp
      src/io/pq_format.cpp
      src/network/tcp_socket.cpp
      src/network/udp_socket.cpp
