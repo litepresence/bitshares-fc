@@ -371,8 +371,24 @@ if( FC_PQ_IMPL STREQUAL "openssl" )
       message(FATAL_ERROR "OQS_ROOT_DIR set to '${OQS_ROOT_DIR}' but liboqs not found there")
     endif()
   elseif( FC_PQ_REQUIRE_DUAL_VERIFIER )
-    message(STATUS "FC_PQ_REQUIRE_DUAL_VERIFIER=ON with AWS-LC backend (no liboqs dependency)")
-    list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_BACKEND_AWSLC )
+    message(STATUS "FC_PQ_REQUIRE_DUAL_VERIFIER=ON: attempting AWS-LC backend for dual verification")
+    # Try to find AWS-LC (aws-lc headers and libraries)
+    find_path( AWSLC_INCLUDE_DIR aws_lc/crypto/evp.h
+      PATHS /usr/include /usr/local/include /opt/aws-lc/include
+      ENV AWSLC_ROOT_DIR
+    )
+    find_library( AWSLC_CRYPTO_LIBRARY crypto
+      PATHS /usr/lib /usr/local/lib /opt/aws-lc/lib
+      ENV AWSLC_ROOT_DIR
+    )
+    if( AWSLC_INCLUDE_DIR AND AWSLC_CRYPTO_LIBRARY )
+      message(STATUS "AWS-LC found for dual verification (include: ${AWSLC_INCLUDE_DIR}, lib: ${AWSLC_CRYPTO_LIBRARY})")
+      list( APPEND FC_PQ_PUBLIC_DEFINES FC_PQ_BACKEND_AWSLC )
+      list( APPEND FC_INCLUDE_DIRS ${AWSLC_INCLUDE_DIR} )
+      list( APPEND FC_LIBRARIES ${AWSLC_CRYPTO_LIBRARY} )
+    else()
+      message(FATAL_ERROR "FC_PQ_REQUIRE_DUAL_VERIFIER=ON but neither liboqs 0.17.0 nor AWS-LC found. Install liboqs 0.17.0 or AWS-LC, or set OQS_ROOT_DIR / AWSLC_ROOT_DIR.")
+    endif()
   else()
     message(STATUS "Dual verification not requested (FC_PQ_REQUIRE_DUAL_VERIFIER=OFF); using OpenSSL primary backend only")
   endif()
@@ -417,6 +433,11 @@ if( (FC_PQ_IMPL STREQUAL "liboqs" OR FC_PQ_REQUIRE_DUAL_VERIFIER) AND OQS_INCLUD
   target_include_directories(fc PRIVATE ${OQS_INCLUDE_DIR})
 endif()
 
+# Add AWS-LC include path for dual verification
+if( FC_PQ_REQUIRE_DUAL_VERIFIER AND AWSLC_INCLUDE_DIR )
+  target_include_directories(fc PRIVATE ${AWSLC_INCLUDE_DIR})
+endif()
+
 # The FC_PQ_* macros above decide the layout of classes declared in fc's public
 # headers, so they belong to fc's public interface. Anything that links fc
 # (graphene_protocol, graphene_db, graphene_chain, graphene_net, the test
@@ -434,6 +455,11 @@ target_link_libraries( fc PUBLIC ${LINK_USR_LOCAL_LIB}  ${OPENSSL_LIBRARIES} ${Z
 # Link liboqs when using liboqs backend or for dual verification
 if( (FC_PQ_IMPL STREQUAL "liboqs" OR FC_PQ_REQUIRE_DUAL_VERIFIER) AND OQS_LIBRARY )
   target_link_libraries( fc PRIVATE ${OQS_LIBRARY} )
+endif()
+
+# Link AWS-LC when dual verification is required and AWS-LC is found
+if( FC_PQ_REQUIRE_DUAL_VERIFIER AND AWSLC_CRYPTO_LIBRARY )
+  target_link_libraries( fc PRIVATE ${AWSLC_CRYPTO_LIBRARY} )
 endif()
 
 if(WIN32 AND MSVC)
